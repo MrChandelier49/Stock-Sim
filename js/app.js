@@ -1,0 +1,254 @@
+import { simulate, monthNum, monthKey, lastMonth, LONG_RUN } from './engine.js';
+import { drawChart, money, signed, percent, monthName } from './chart.js';
+import { loadStock } from './market.js';
+import { starter, picks, live } from './starter.js';
+import { makeKitchen, dishName, tone, GAIN, LOSS } from './kitchen.js';
+
+const $ = id => document.getElementById(id), panel = $('panel');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('stockcity.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('stockcity.' + k, JSON.stringify(v)); } catch { /* the page works without saving */ } },
+};
+// Small element builder. Text always goes in as text.
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : k in e && k !== 'list' && k !== 'style' ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.flat().filter(c => c != null && c !== false)); return e;
+}
+const link = (href, text) => h('a', { href, target: '_blank', rel: 'noopener' }, text);
+const MAX = 8;
+
+const stocks = { ...starter, ...store.get('stocks', {}) };
+let state = store.get('state', null);
+if (!state || !Object.keys(state.picks || {}).length || Object.keys(state.picks).some(s => !stocks[s])) state = { picks: { ...picks }, start: '2024-01', years: 1, source: 'analysts' };
+let sim, ids, seed = 1, t = 0, playing = false, stopAt = null, view = null, charts = [], looks = {};
+
+let room;
+try { room = makeKitchen($('room'), { calm, onPick: id => open(id === 'all' ? 'all' : 'stock:' + id) }); }
+catch { // No 3D on this device: the graphs still work
+  room = { setTowers() {}, update() {}, focus() {}, home() {}, setPad() {}, screens() {}, place: () => null, frame() {} };
+  $('change').textContent = 'This browser can\'t draw the 3D restaurant. The graphs still work.';
+}
+
+function run(keepTime) {
+  const was = sim && t >= sim.pastLen - 1 ? 'now' : t;
+  ids = Object.keys(state.picks);
+  sim = simulate({ holdings: ids.map(id => ({ stock: stocks[id], amount: state.picks[id] })), start: monthNum(state.start), years: state.years, source: state.source, seed });
+  if (keepTime) t = was === 'now' ? sim.pastLen - 1 : Math.min(was, sim.total.length - 1);
+  store.set('state', state);
+  const n = sim.total.length - 1, cut = (sim.pastLen - 1) / n * 100;
+  $('scrub').max = n; $('scrub').style.setProperty('--fill', `linear-gradient(90deg,#cbb59b ${cut}%,#9887ef ${cut}%)`);
+  const mark = (p, text, a) => h('span', { style: `${a}` }, text);
+  $('ticks').replaceChildren(...(cut > 18 ? [mark(0, monthName(sim.start), 'left:0')] : []), mark(cut, 'Today', cut > 82 ? `right:${100 - cut}%` : cut < 8 ? 'left:0' : `left:${cut}%;transform:translateX(-50%)`), ...(cut < 72 ? [mark(100, monthName(sim.now + sim.ahead), 'right:0')] : []));
+}
+let shownTowers = '';
+const plateWorth = () => Math.max(...ids.map(i => state.picks[i])) / 8;
+function build() {
+  ids.forEach(id => { looks[id] ??= Object.keys(looks).length; });
+  const key = ids.join();
+  if (key !== shownTowers) {
+    shownTowers = key; room.setTowers([{ id: 'all', look: 0 }, ...ids.map(id => ({ id, look: looks[id] }))]);
+    $('labels').replaceChildren(...['all', ...ids].map(id => h('button', { id: 'lab-' + id, onclick: () => open(id === 'all' ? 'all' : 'stock:' + id) }, h('b'), h('span'))));
+  }
+}
+const at = (a, x) => { const i = Math.min(Math.floor(x), a.length - 1), n = a[i + 1] ?? a[i]; return a[i] + (n - a[i]) * (x - i); };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function show() {
+  const total = at(sim.total, t), gain = total - sim.invested, pct = gain / sim.invested, k = t - sim.pastLen + 1, m = sim.start + Math.round(t);
+  $('total').textContent = money(total);
+  $('change').textContent = `${signed(gain)} (${percent(pct)})`; $('change').className = gain < -.5 ? 'down' : gain > .5 ? 'up' : '';
+  $('when').textContent = k > .001 ? `${monthName(m)}, one possible future` : k > -.01 ? `Today, if you had put in ${money(sim.invested)}${sim.pastLen > 1 ? ` in ${monthName(sim.start)}` : ''}` : monthName(m);
+  const unit = plateWorth(), out = { all: { plates: total / unit, pct } };
+  const text = (id, name, v, p) => { const b = $('lab-' + id); b.children[0].textContent = name; b.children[1].innerHTML = `<span class="v">${money(v)} </span><span class="${p < -.0005 ? 'down' : p > .0005 ? 'up' : ''}">${percent(p)}</span>`; };
+  text('all', 'Head chef', total, pct);
+  ids.forEach((id, s) => {
+    const v = at(sim.values[s], t), c = state.picks[id], p = v / c - 1;
+    out[id] = { plates: v / unit, pct: p }; text(id, id, v, p);
+  });
+  room.update(out); $('scrub').value = t;
+  charts.forEach(c => c.setCursor(t));
+}
+
+// ---- Panels ----
+const head = (title, sub) => h('div', { className: 'head' }, h('div', {}, h('h2', {}, title), sub && h('p', { className: 'soft' }, sub)), h('button', { className: 'x', ariaLabel: 'Close', onclick: () => open(null) }, '✕'));
+const seg = (opts, value, pickOne) => h('div', { className: 'seg' }, opts.map(([v, text]) => h('button', { ariaPressed: String(v === value), onclick: () => pickOne(v) }, text)));
+const nums = list => h('div', { className: 'nums' }, list.map(([label, v, cls]) => h('div', {}, label, h('b', { className: cls || '' }, v))));
+const changed = () => { run(true); build(); show(); };
+const key = future => h('div', { className: 'key' }, ...[['#0fae9a', 'Profit'], ['#e8573f', 'Loss'], ['#fbf1e0', 'Value', 'l'], ...(future ? [['#9887ef', 'Middle forecast', 'l'], ['#5b4a94', 'Likely range']] : [])].map(([c, text, l]) => h('span', {}, h('i', { className: l || '', style: 'background:' + c }), text)));
+
+function table(values, base, band) {
+  const rows = values.map((v, i) => h('tr', {}, h('td', {}, monthName(sim.start + i)), h('td', {}, money(v)), h('td', {}, signed(v - base)), band && h('td', {}, i >= sim.pastLen ? `${money(sim.low[i - sim.pastLen + 1])} to ${money(sim.high[i - sim.pastLen + 1])}` : '')));
+  return h('details', {}, h('summary', {}, 'Every month as a table'), h('div', { className: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Month', 'Value', 'Profit or loss', band && 'Likely range'].filter(Boolean).map(x => h('th', {}, x)))), h('tbody', {}, rows))));
+}
+
+const views = {
+  invest() {
+    const amounts = ids.map(id => h('div', { className: 'pick' },
+      h('div', {}, h('b', {}, id), h('small', {}, `${stocks[id].name}, ${dishName(id, looks[id])}`)),
+      h('input', { id: 'amt-' + id.replace(/\W/g, ''), type: 'number', min: 1, step: 100, inputMode: 'numeric', value: state.picks[id], ariaLabel: `Dollars in ${id}`, onchange: e => { const v = clamp(Math.round(+e.target.value) || 1, 1, 1e8); e.target.value = v; state.picks[id] = v; sum(); changed(); } }),
+      h('button', { ariaLabel: `Remove ${id}`, disabled: ids.length < 2, onclick: () => { delete state.picks[id]; changed(); render(); } }, '✕')));
+    const total = h('b'), sum = () => { total.textContent = money(Object.values(state.picks).reduce((a, b) => a + b, 0)); };
+    sum();
+    const rest = Object.keys(stocks).filter(s => !state.picks[s]);
+    const add = h('select', { id: 'add', ariaLabel: 'Add an investment', disabled: ids.length >= MAX, onchange: e => { if (e.target.value) { state.picks[e.target.value] = 1000; changed(); render(); } } },
+      h('option', { value: '' }, ids.length >= MAX ? `The kitchen holds ${MAX} stations. Remove one first.` : rest.length ? 'Add another investment' : 'Everything loaded is in your kitchen'), rest.map(s => h('option', { value: s }, `${stocks[s].name} (${s})`)));
+    const now = lastMonth(Object.values(stocks)), first = Math.min(...ids.map(id => monthNum(stocks[id].from)));
+    const months = []; for (let m = now; m >= first; m--) months.push(h('option', { value: monthKey(m), selected: monthKey(m) === state.start }, m === now ? 'Today' : monthName(m)));
+    return [head('Stock your stations', 'Each stock is a chef station. The money is pretend.'),
+      h('div', { className: 'two' }, h('label', {}, 'Put it in', h('select', { id: 'start', onchange: e => { state.start = e.target.value; t = 0; changed(); t = sim.pastLen - 1; show(); } }, months)), h('label', {}, 'Years ahead', seg([[1, '1'], [3, '3'], [5, '5']], state.years, v => { state.years = v; changed(); render(); }))),
+      h('div', {}, amounts), h('p', {}, 'Total put in: ', total), add, h('p', { className: 'note' }, `In the kitchen, each plate in a station's stack is worth about ${money(plateWorth())}. The fire grows with profit and shrinks with loss, and smoke means a station is losing money.`),
+      h('div', { className: 'row' }, h('button', { onclick: () => { const all = Object.values(state.picks).reduce((a, b) => a + b, 0); ids.forEach(id => { state.picks[id] = Math.round(all / ids.length); }); changed(); render(); } }, 'Split evenly'), h('button', { className: 'go', onclick: () => { open(null); t = 0; stopAt = null; play(true); } }, 'Start service')),
+      live ? liveBox() : h('p', { className: 'note' }, 'Want a stock that isn\'t in the list? Ask Claude in your project to add it.')];
+  },
+  results() { return [head('The check', sim.pastLen > 1 ? `${money(sim.invested)} put in ${monthName(sim.start)}` : `${money(sim.invested)} put in today`), ...totals()]; },
+  all() { return views.results(); },
+  forecast() {
+    const f = sim.ahead, [lo, mid, hi] = [sim.low[f], sim.mid[f], sim.high[f]];
+    return [head('Reservations', `What could happen by ${monthName(sim.now + f)}, starting from ${money(sim.total[sim.pastLen - 1])} today`),
+      h('div', {}, h('h3', {}, 'Whose forecast to use'), h('div', { style: 'margin-top:8px' }, seg([['analysts', 'Wall Street analysts'], ['longrun', 'Vanguard, cautious']], state.source, v => { state.source = v; changed(); render(); }))),
+      h('p', { className: 'note' }, state.source === 'analysts' ? ['The first year aims at the average price target published for each stock. After that, everything grows 6% a year, the middle of ', link('https://corporate.vanguard.com/content/corporatesite/us/en/corp/vemo/vemo-return-forecasts.html', 'Vanguard\'s 5% to 7% range'), ' for US shares.'] : ['Everything grows 6% a year, the middle of ', link('https://corporate.vanguard.com/content/corporatesite/us/en/corp/vemo/vemo-return-forecasts.html', 'Vanguard\'s 5% to 7% range'), ' for US shares over ten years (October 2026). Analyst targets are ignored.']),
+      nums([['Unlucky', money(lo)], ['Middle', money(mid)], ['Lucky', money(hi)]]),
+      h('p', {}, `${Math.round(sim.dropChance * 100)} in 100 simulated futures end below today's value.`),
+      h('div', { className: 'row' }, h('button', { className: 'go', onclick: () => { seed = 1 + Math.floor(Math.random() * 1e9); run(true); t = sim.pastLen - 1; stopAt = null; render(); play(true); } }, 'Try another future'), h('small', {}, 'Plays a new random path')),
+      h('h3', {}, 'Price targets for the next 12 months'), ...ids.map(target),
+      h('details', {}, h('summary', {}, 'How this works, and how far to trust it'), h('p', { className: 'note' }, 'The app makes 800 futures. Each one shuffles real monthly ups and downs from these same stocks, then shifts them so that the middle future follows the forecast above. "Unlucky" and "lucky" are the 10th and 90th of every 100. Real results can land outside that range.'),
+        h('p', { className: 'note', style: 'margin-top:10px' }, 'Analysts tend to be too hopeful. ', link('https://business.columbia.edu/sites/default/files-efs/imce-uploads/ADP/Spring%202025/Joshua%20Livnat%20Feb%202025.pdf', 'One 2025 study'), ' found that targets sat 21% above the current price on average, and real gains fell short of what they implied. ', link('https://eprints.lancs.ac.uk/71029/1/Analyst_TP_accuracy_Feb2012.pdf', 'An older study'), ' found that 55% of US targets were touched at any point in the year.'),
+        h('p', { className: 'note', style: 'margin-top:10px' }, 'Leaves out taxes, fees and future dividends. This is a game for learning, not advice on what to buy.'))];
+  },
+};
+function totals() {
+  const now = sim.total[sim.pastLen - 1], gain = now - sim.invested, chart = h('div'), f = sim.ahead;
+  charts = [drawChart(chart, { values: sim.total, pastLen: sim.pastLen, start: sim.start, base: sim.invested, low: sim.low, mid: sim.mid, high: sim.high })];
+  const res = ids.map((id, s) => ({ id, v: sim.values[s][sim.pastLen - 1] - state.picks[id] })).sort((a, b) => b.v - a.v);
+  const lo = Math.min(0, ...res.map(r => r.v)), hi = Math.max(0, ...res.map(r => r.v)), span = hi - lo || 1, z = -lo / span * 100;
+  return [nums([['Worth today', money(now)], ['Profit or loss', signed(gain), gain < -.5 ? 'down' : gain > .5 ? 'up' : ''], [`Middle, ${monthName(sim.now + f)}`, money(sim.mid[f])]]),
+    chart, key(true),
+    sim.pastLen > 1 && h('div', {}, h('h3', {}, 'Who made it, who lost it'), h('div', { className: 'bars' }, res.map(r => h('button', { onclick: () => open('stock:' + r.id) }, h('b', {}, r.id), h('span', { className: 'bar', style: `--z:${z}%` }, h('i', { style: `background:${r.v < 0 ? LOSS : GAIN};width:${Math.max(.8, Math.abs(r.v) / span * 100)}%;left:${r.v < 0 ? z - Math.abs(r.v) / span * 100 : z}%;border-radius:${r.v < 0 ? '4px 0 0 4px' : '0 4px 4px 0'}` })), h('span', {}, signed(r.v)))))),
+    table(sim.total, sim.invested, true)];
+}
+function target(id) {
+  const s = stocks[id], g = s.target;
+  if (!g) return h('div', { className: 'fc' }, h('h3', {}, `${s.name} (${id})`), h('p', { className: 'note' }, 'No published target found, so Vanguard\'s 6% a year is used.'));
+  const pts = [g.low ?? g.avg, g.avg, g.high ?? g.avg, 1], a = Math.min(...pts), b = Math.max(...pts), p = v => (v - a) / (b - a || 1) * 100;
+  const edge = (v, text, y) => h('span', { style: `top:${y}px;${p(v) > 70 ? `right:${100 - p(v)}%` : p(v) < 30 ? `left:${p(v)}%` : `left:${p(v)}%;transform:translateX(-50%)`}` }, text);
+  return h('div', { className: 'fc' }, h('h3', {}, `${s.name} (${id}): ${percent(g.avg - 1)} on average`),
+    h('div', { className: 'range' }, g.low && h('i', { className: 'line', style: `left:${p(g.low)}%;width:${p(g.high) - p(g.low)}%` }), h('i', { className: 'now', style: `left:${p(1)}%` }), h('i', { className: 'dot', style: `left:${p(g.avg)}%` }),
+      edge(1, 'Now', 0), g.low && edge(g.low, `Lowest ${percent(g.low - 1)}`, 46), g.low && edge(g.high, `Highest ${percent(g.high - 1)}`, 46)),
+    h('p', { className: 'note' }, `${g.n ? `${g.n} ${g.who}` : 'Analysts'}${g.rating ? `, overall "${g.rating}"` : ''}, ${day(g.asOf)}. `, link(g.url, g.src), '. Price: ', link(s.priceUrl, s.priceSrc), `, ${day(s.asOf)}.`));
+}
+const day = d => d.length < 10 ? monthName(monthNum(d)) : `${+d.slice(8)} ${monthName(monthNum(d))}`;
+
+function stockPanel(id) {
+  const s = ids.indexOf(id), st = stocks[id], v = sim.values[s], c = state.picks[id], now = v[sim.pastLen - 1], g = st.target, chart = h('div'), i = sim.pastLen + 11;
+  const marks = g ? [[g.high, 'High'], [g.avg, 'Average'], [g.low, 'Low']].filter(m => m[0]).map(([m, text]) => ({ i, v: now * m, text })) : [];
+  charts = [drawChart(chart, { values: v, pastLen: sim.pastLen, start: sim.start, base: c, marks })];
+  return [head(st.name, `${id}, ${dishName(id, looks[id])}. ${money(c)} put in ${sim.pastLen > 1 ? monthName(sim.start) : 'today'}`),
+    nums([['Worth today', money(now)], ['Profit or loss', signed(now - c), now < c ? 'down' : 'up'], ['Change', percent(now / c - 1)]]), chart, key(false),
+    marks.length ? h('p', { className: 'note' }, 'Purple dots show where the lowest, average and highest analyst targets would leave your money in a year. The line after "Today" is one possible future.') : null,
+    target(id), table(v, c, false)];
+}
+
+function liveBox() {
+  const msg = h('p', { className: 'note', role: 'status' }), sym = h('input', { id: 'ticker', placeholder: 'Ticker, such as AAPL', ariaLabel: 'Ticker', autocomplete: 'off' });
+  const k = h('input', { id: 'api-key', type: 'password', placeholder: 'Paste your free key', ariaLabel: 'Alpha Vantage key', value: store.get('key', ''), autocomplete: 'off', onchange: () => store.set('key', k.value.trim()) });
+  const go = h('button', { className: 'go', onclick: async () => {
+    const s = sym.value.trim().toUpperCase(); if (!s) return;
+    store.set('key', k.value.trim()); go.disabled = true; msg.className = 'note'; msg.textContent = `Getting ${s}...`;
+    try {
+      const d = new Date(), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, 0)}-${String(d.getDate()).padStart(2, 0)}`;
+      stocks[s] = await loadStock(s, k.value.trim(), today);
+      const saved = store.get('stocks', {}); saved[s] = stocks[s]; store.set('stocks', saved);
+      if (ids.length < MAX || state.picks[s]) state.picks[s] ??= 1000;
+      changed(); if (view === 'invest') render();
+    } catch (e) { msg.className = 'note err'; msg.textContent = e.message === 'Failed to fetch' ? 'Couldn\'t reach the price service. Check your internet connection.' : e.message; }
+    go.disabled = false;
+  } }, 'Load');
+  return h('div', { className: 'fc' }, h('h3', {}, 'Load any US stock'), h('p', { className: 'note' }, 'IBM works without a key. For others, get a free key from ', link('https://www.alphavantage.co/support/api-key', 'Alpha Vantage'), ' and paste it here. It stays in this browser and allows about 12 stocks a day.'),
+    h('div', { className: 'two', style: 'margin-top:10px' }, k, sym), h('div', { className: 'row', style: 'margin-top:10px' }, go, msg));
+}
+
+function render() {
+  charts = [];
+  const top = panel.scrollTop;
+  panel.replaceChildren(...(view.startsWith('stock:') ? stockPanel(view.slice(6)) : views[view]()).filter(Boolean));
+  panel.scrollTop = top; charts.forEach(c => c.setCursor(t));
+}
+function open(v) {
+  if (v?.startsWith('stock:') && !ids.includes(v.slice(6))) v = null;
+  view = v; panel.hidden = !v; document.body.classList.toggle('open', !!v);
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.p === v)));
+  const desk = v === 'all' ? 'all' : v?.startsWith('stock:') ? v.slice(6) : null;
+  document.body.classList.toggle('desk', !!desk);
+  desk ? room.focus(desk) : room.home();
+  if (v) { panel.scrollTop = 0; render(); panel.scrollTop = 0; panel.focus({ preventScroll: true }); }
+  pad(); drawn = '';
+}
+const wide = () => matchMedia('(min-width:821px)').matches || innerHeight <= 520;
+function pad() { const b = panel.getBoundingClientRect(); panel.hidden ? room.setPad(0, wide() ? 110 : 60) : wide() ? room.setPad(b.width + 18, view === 'all' || view.startsWith('stock:') ? 70 : 110) : room.setPad(0, b.height); }
+addEventListener('resize', pad);
+document.querySelector('nav').addEventListener('click', e => { const p = e.target.dataset.p; if (p) open(p === 'home' || p === view ? null : p); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && view) open(null); });
+
+// ---- The trader's screens ----
+let drawn = '';
+function drawScreens() {
+  if (!view || !(view === 'all' || view.startsWith('stock:'))) return;
+  const stamp = view + t.toFixed(1) + seed + state.source; if (stamp === drawn) return; drawn = stamp;
+  const id = view === 'all' ? null : view.slice(6), s = ids.indexOf(id), v = id ? sim.values[s] : sim.total, base = id ? state.picks[id] : sim.invested, cur = at(v, t), p = cur / base - 1, col = tone(p);
+  room.screens((n, g, W, H) => {
+    const text = (str, x, y, size, c = '#fbf1e0', w = 600, a = 'left') => { g.font = `${w} ${size}px Figtree, sans-serif`; g.fillStyle = c; g.textAlign = a; g.fillText(str, x, y); };
+    g.fillStyle = '#150d08'; g.fillRect(0, 0, W, H);
+    if (n === 3) { text(id || 'Head chef', 34, 74, 52); text(percent(p), 34, 196, 118, col); text(`${signed(cur - base)}`, 34, 268, 48, '#cbb59b', 500); }
+    if (n === 1) {
+      text('Value over time', 26, 44, 28, '#cbb59b', 500);
+      const lo = Math.min(...v, base) * .96, hi = Math.max(...v, base) * 1.03, X = i => 26 + i / (v.length - 1) * (W - 52), Y = q => H - 24 - (q - lo) / (hi - lo) * (H - 96), upto = Math.floor(t);
+      g.beginPath(); g.moveTo(X(0), Y(base)); for (let i = 0; i <= upto; i++) g.lineTo(X(i), Y(v[i])); g.lineTo(X(t), Y(cur)); g.lineTo(X(t), Y(base)); g.closePath(); g.globalAlpha = .4; g.fillStyle = col; g.fill(); g.globalAlpha = 1;
+      g.beginPath(); for (let i = 0; i <= upto; i++) g.lineTo(X(i), Y(v[i])); g.lineTo(X(t), Y(cur)); g.lineWidth = 5; g.strokeStyle = col; g.stroke();
+      g.setLineDash([12, 8]); g.lineWidth = 2; g.strokeStyle = '#cbb59b'; g.beginPath(); g.moveTo(26, Y(base)); g.lineTo(W - 26, Y(base)); g.stroke(); g.setLineDash([]);
+    }
+    if (n === 4) {
+      text('Last 24 months, up or down', 26, 44, 28, '#cbb59b', 500);
+      const end = Math.max(1, Math.round(t)), from = Math.max(1, end - 23), r = []; for (let i = from; i <= end && i < v.length; i++) r.push(v[i] / v[i - 1] - 1);
+      const m = Math.max(.03, ...r.map(Math.abs)), mid = (H + 50) / 2, bw = (W - 52) / 24;
+      r.forEach((q, i) => { g.fillStyle = q < 0 ? LOSS : GAIN; const b = Math.abs(q) / m * (H / 2 - 50); g.fillRect(26 + i * bw + 2, q < 0 ? mid : mid - b, bw - 4, b); }); g.fillStyle = '#80664c'; g.fillRect(26, mid - 1, W - 52, 2);
+    }
+    if (n === 0) [['Put in', money(base)], ['Worth', money(cur)], ['Month', monthName(sim.start + Math.round(t))], ['Type', t > sim.pastLen - 1 ? 'Possible future' : 'Real prices']].forEach(([a, b], i) => { text(a, 30, 78 + i * 92, 38, '#cbb59b', 500); text(b, W - 30, 78 + i * 92, 42, '#fbf1e0', 600, 'right'); });
+    if (n === 2) {
+      const f = sim.ahead, r = id ? sim.ownRange[s] : [sim.low[f], sim.mid[f], sim.high[f]];
+      text(`By ${monthName(sim.now + f)}`, 30, 60, 36, '#cbb59b', 500);
+      [['Lucky', r[2]], ['Middle', r[1]], ['Unlucky', r[0]]].forEach(([a, q], i) => { const y = 116 + i * 92; g.fillStyle = '#5b4a94'; g.fillRect(30, y, (W - 60) * q / r[2], 66); text(a, 46, y + 46, 34); text(money(q), W - 40, y + 46, 38, '#fbf1e0', 600, 'right'); });
+    }
+  });
+}
+
+// ---- Time ----
+function play(on) { playing = on; if (on && t >= sim.total.length - 1.001) t = 0; $('play').textContent = on ? 'Pause' : 'Start service'; }
+$('play').onclick = () => { if (!playing) stopAt = null; play(!playing); };
+$('scrub').oninput = e => { play(false); t = +e.target.value; if (Math.abs(t - sim.pastLen + 1) < .35) t = sim.pastLen - 1; show(); };
+
+function labels() {
+  const top = document.querySelector('header').getBoundingClientRect(), put = [[top.left, 0, top.width, top.bottom]], W = innerWidth - (view && wide() ? panel.offsetWidth + 24 : 0), H = view && !wide() ? innerHeight * .44 : innerHeight - 118, full = !view || (wide() && !(view === 'all' || view.startsWith('stock:')));
+  const list = ['all', ...ids].map(id => ({ b: $('lab-' + id), p: full ? room.place(id) : null })).filter(l => l.b);
+  for (const l of list) if (!l.p) l.b.hidden = true;
+  for (const { b, p } of list.filter(l => l.p).sort((a, c) => a.p.d - c.p.d)) {
+    b.hidden = false; const w = b.offsetWidth, k = b.offsetHeight, x = clamp(p.x - w / 2, 6, W - w - 6); let y = p.y - k; if (b.id === 'lab-all') y = Math.max(6, y);
+    for (let n = 0; n < 9; n++) { const o = put.find(o => x < o[0] + o[2] + 4 && x + w + 4 > o[0] && y < o[1] + o[3] + 4 && y + k + 4 > o[1]); if (!o) break; y = o === put[0] ? o[1] + o[3] + 5 : o[1] - k - 5; }
+    b.hidden = p.x < 0 || p.x > W || y > H || y < 4 || put.some(o => x < o[0] + o[2] && x + w > o[0] && y < o[1] + o[3] && y + k > o[1]); if (!b.hidden) put.push([x, y, w, k]); b.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+  }
+}
+let last = 0;
+function loop(ms) {
+  const dt = Math.min(.1, (ms - last) / 1000); last = ms;
+  if (playing) {
+    const end = stopAt ?? sim.total.length - 1; t = Math.min(end, t + dt * Math.max(3, (sim.total.length - 1) / 13));
+    if (t >= end) play(false); show();
+  }
+  room.frame(ms); labels(); drawScreens(); requestAnimationFrame(loop);
+}
+
+run(); build(); pad();
+if (calm) t = sim.pastLen - 1; else { stopAt = sim.pastLen - 1; play(true); }
+show(); document.fonts?.ready.then(() => { drawn = ''; }); requestAnimationFrame(loop);
+
