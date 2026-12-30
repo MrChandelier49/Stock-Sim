@@ -14,7 +14,7 @@ export function ticks(lo, hi, n = 4) {
   return out;
 }
 
-/* d: {values, pastLen, start, base, low?, mid?, high?, marks?: [{i, v, text}]} */
+/* d: {values, pastLen, start, base, low?, mid?, high?, marks?: [{i, v, text}], events?: [{i, event}]} */
 export function drawChart(el, d) {
   const id = 'c' + ++ids, box = document.createElement('div'), tip = document.createElement('div');
   box.className = 'chart'; tip.className = 'tip'; tip.hidden = true; el.replaceChildren(box, tip); el.classList.add('chart');
@@ -39,6 +39,7 @@ export function drawChart(el, d) {
     s += `<path d="M${L} ${f(by)}H${f(x(N - 1))}" stroke="#cbb59b" stroke-width="1.5" stroke-dasharray="6 4"/>`;
     s += `<path d="${line(past)}" fill="none" stroke="#fbf1e0" stroke-width="2" stroke-linejoin="round"/>`;
     if (N > P) s += `<path d="${line(next, now)}" fill="none" stroke="#fbf1e0" stroke-width="1.5" stroke-linejoin="round" opacity=".75"/><path d="M${f(x(now))} ${T - 6}V${H - B}" stroke="#80664c"/><text x="${f(x(now))}" y="${T - 9}" text-anchor="${now < N * .12 ? 'start' : now > N * .88 ? 'end' : 'middle'}" class="ink">Today</text>`;
+    for (const e of d.events || []) s += `<path d="M${f(x(e.i))} ${T}V${H - B}" stroke="#e9a63f" stroke-width="1.5" stroke-dasharray="2 4"/><path d="M${f(x(e.i))} ${H - B - 11}l6 11h-12z" fill="#e9a63f"/>`;
     const placed = [];
     for (const m of [...(d.marks || [])].sort((a, b) => b.v - a.v)) {
       let ty = y(m.v) + 4; if (placed.length) ty = Math.max(ty, placed.at(-1) + 15); placed.push(ty);
@@ -57,6 +58,7 @@ export function drawChart(el, d) {
     const row = (tag, text) => { const n = document.createElement(tag); n.textContent = text; return n; };
     tip.replaceChildren(row('b', money(d.values[i])), row('div', `${signed(d.values[i] - d.base)}, ${monthName(d.start + i)}`));
     if (k > 0) { tip.append(row('div', 'one possible future')); if (d.low) tip.append(row('div', `likely ${money(d.low[k])} to ${money(d.high[k])}`)); }
+    for (const e of d.events || []) if (e.i === i) tip.append(row('div', e.event.short));
     tip.hidden = false; tip.style.left = Math.max(0, Math.min(el.clientWidth - tip.offsetWidth, x(i) + (x(i) > el.clientWidth / 2 ? -tip.offsetWidth - 12 : 12))) + 'px';
   }
   box.addEventListener('pointermove', hover); box.addEventListener('pointerdown', hover);

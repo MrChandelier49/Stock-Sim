@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { simulate, monthNum, expected, priceAt } from '../js/engine.js';
+import { simulate, monthNum, expected, priceAt, sensitivity, damage } from '../js/engine.js';
 import { readPrices, readTarget, explain } from '../js/market.js';
+import { events } from '../js/world.js';
 import { starter } from '../js/starter.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not near ${b}`);
@@ -61,4 +62,27 @@ test('targets and refusals from the price service', () => {
 });
 test('starter prices are complete', () => {
   for (const s of Object.values(starter)) assert.ok(s.px.length > 60 && s.px.every(v => v > 0));
+});
+const shock = { id: 'x', from: '2027-02', to: '2027-02', chance: 1, hit: .2, left: .05, heal: 3 };
+test('a certain event lowers every future by its size, then heals', () => {
+  const a = run(), b = run({ events: [shock] });
+  near(b.total[36] / a.total[36], 1); // January, before it strikes
+  near(b.total[37] / a.total[37], .8); near(b.total[40] / a.total[40], .95); near(b.mid[12] / a.mid[12], .95);
+  assert.deepEqual(b.struck.map(x => x.i), [37]);
+  near(damage(shock, 0), .2); near(damage(shock, 9), .05); assert.equal(damage(shock, -1), 0);
+});
+test('an event with no chance, or whose window has passed, changes nothing', () => {
+  assert.deepEqual(run({ events: [{ ...shock, chance: 0 }] }).mid, run().mid);
+  assert.deepEqual(run({ events: [{ ...shock, from: '2026-01', to: '2026-06' }] }).mid, run().mid);
+});
+test('events strike about as often as their odds say', () => {
+  let n = 0; for (let seed = 1; seed <= 400; seed++) n += run({ seed, events: [{ ...shock, chance: .3 }] }).struck.length;
+  near(n / 400, .3, .08);
+});
+test('sensitivity compares a stock with the market', () => {
+  const m = { from: '2021-01', px: wavy.map((v, i) => v * (1 + .1 * Math.sin(i))) }, twice = { from: '2021-01', px: m.px.map(v => v ** 2) };
+  near(sensitivity(m, m), 1); near(sensitivity(twice, m), 2); near(sensitivity({ from: '2026-01', px: wavy.slice(0, 12) }, m), 1);
+});
+test('every world event is complete', () => {
+  for (const e of events) assert.ok(e.chance > 0 && e.chance <= 1 && e.hit > e.left && e.from <= e.to && e.links.every(l => l[1].startsWith('https://')));
 });
