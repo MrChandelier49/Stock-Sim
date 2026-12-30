@@ -1,4 +1,4 @@
-import { simulate, monthNum, monthKey, lastMonth, LONG_RUN } from './engine.js';
+import { simulate, bestSplit, monthNum, monthKey, lastMonth, LONG_RUN } from './engine.js';
 import { drawChart, money, signed, percent, monthName } from './chart.js';
 import { loadStock } from './market.js';
 import { starter, picks, live } from './starter.js';
@@ -78,6 +78,7 @@ function show() {
 }
 
 // ---- Panels ----
+let when = 'end', spread = false; // choices in the Best split panel
 const head = (title, sub) => h('div', { className: 'head' }, h('div', {}, h('h2', {}, title), sub && h('p', { className: 'soft' }, sub)), h('button', { className: 'x', ariaLabel: 'Close', onclick: () => open(null) }, '✕'));
 const seg = (opts, value, pickOne) => h('div', { className: 'seg' }, opts.map(([v, text]) => h('button', { ariaPressed: String(v === value), onclick: () => pickOne(v) }, text)));
 const nums = list => h('div', { className: 'nums' }, list.map(([label, v, cls]) => h('div', {}, label, h('b', { className: cls || '' }, v))));
@@ -110,6 +111,21 @@ const views = {
   },
   results() { return [head('The check', sim.pastLen > 1 ? `${money(sim.invested)} put in ${monthName(sim.start)}` : `${money(sim.invested)} put in today`), ...totals()]; },
   all() { return views.results(); },
+  best() {
+    const i = when === 'end' ? sim.total.length - 1 : sim.pastLen - 1, date = monthName(sim.start + i), growth = ids.map((id, s) => sim.values[s][i] / state.picks[id]);
+    const b = bestSplit(growth, sim.invested, spread ? .4 : 1), mine = sim.total[i] - sim.invested, best = b.value - sim.invested;
+    const order = ids.map((_, s) => s).sort((x, y) => growth[y] - growth[x]), top = order[0], cls = v => v < -.5 ? 'down' : v > .5 ? 'up' : '';
+    const row = (name, a, c, g) => h('tr', { className: c > .5 ? 'win' : '' }, h('td', {}, name), h('td', {}, money(a)), h('td', {}, money(c)), h('td', {}, g));
+    return [head('Best split', `The same ${money(sim.invested)}, put in ${sim.pastLen > 1 ? monthName(sim.start) : 'today'} with perfect hindsight`),
+      sim.pastLen > 1 && seg([['end', `End, ${monthName(sim.start + sim.total.length - 1)}`], ['now', 'Today, real prices']], when, v => { when = v; render(); }),
+      seg([[false, 'No limit'], [true, 'At most 40% each']], spread, v => { spread = v; render(); }),
+      h('p', {}, best < .5 ? `Every stock lost money by ${date}, so the best choice was to invest nothing.` : spread ? `Splitting your money as below would have earned the most by ${date}.` : `Putting all ${money(sim.invested)} in ${stocks[ids[top]].name} (${ids[top]}) would have earned the most by ${date}.`),
+      nums([['Your profit', signed(mine), cls(mine)], ['Best profit', signed(best), cls(best)], ['You missed', money(Math.max(0, Math.round(best) - Math.round(mine)))]]),
+      h('table', {}, h('thead', {}, h('tr', {}, ['Stock', 'You put in', 'Best amount', 'Change'].map(x => h('th', {}, x)))), h('tbody', {}, order.map(s => row(ids[s], state.picks[ids[s]], b.amounts[s], percent(growth[s] - 1))), b.cash > .5 && row('Kept as cash', 0, b.cash, '+0%'))),
+      h('p', { className: 'note' }, when === 'end' || sim.pastLen < 2 ? 'This looks back at the one random future on screen. Another future can have a different winner, so it isn\'t a prediction.' : 'This uses real past prices. The past winner may not win again.'),
+      h('p', { className: 'note' }, `Your total stays the same because a winning split always earns more with more money. It only compares the stocks in your kitchen.${spread ? '' : ' Putting everything in one stock is also the riskiest choice, so try the 40% limit too.'}`),
+      h('div', { className: 'row' }, h('button', { className: 'go', onclick: () => { seed = 1 + Math.floor(Math.random() * 1e9); run(true); t = sim.pastLen - 1; stopAt = null; open(null); play(true); } }, 'Try another future'))];
+  },
   forecast() {
     const f = sim.ahead, [lo, mid, hi] = [sim.low[f], sim.mid[f], sim.high[f]];
     return [head('Reservations', `What could happen by ${monthName(sim.now + f)}, starting from ${money(sim.total[sim.pastLen - 1])} today`),
@@ -262,7 +278,7 @@ function loop(ms) {
   const dt = Math.min(.1, (ms - last) / 1000); last = ms;
   if (playing) {
     const end = stopAt ?? sim.total.length - 1; t = Math.min(end, t + dt * Math.max(3, (sim.total.length - 1) / 13));
-    if (t >= end) play(false); show();
+    const done = t >= end, full = done && stopAt === null; if (done) play(false); show(); if (full) { when = 'end'; open('best'); }
   }
   room.frame(ms); labels(); drawScreens(); requestAnimationFrame(loop);
 }

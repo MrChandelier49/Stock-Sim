@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { simulate, monthNum, expected, priceAt, sensitivity, damage } from '../js/engine.js';
+import { simulate, monthNum, expected, priceAt, sensitivity, damage, bestSplit } from '../js/engine.js';
 import { readPrices, readTarget, explain } from '../js/market.js';
 import { events } from '../js/world.js';
 import { starter } from '../js/starter.js';
@@ -85,4 +85,10 @@ test('sensitivity compares a stock with the market', () => {
 });
 test('every world event is complete', () => {
   for (const e of events) assert.ok(e.chance > 0 && e.chance <= 1 && e.hit > e.left && e.from <= e.to && e.links.every(l => l[1].startsWith('https://')));
+});
+test('best split picks the winners, respects the limit, and keeps cash when everything loses', () => {
+  assert.deepEqual(bestSplit([1.1, 2, .5], 1000), { amounts: [0, 1000, 0], cash: 0, value: 2000 });
+  const c = bestSplit([1.1, 2, .5], 1000, .4);
+  assert.deepEqual(c.amounts, [400, 400, 0]); near(c.cash, 200); near(c.value, 200 + 440 + 800);
+  assert.deepEqual(bestSplit([.9, .5], 1000), { amounts: [0, 0], cash: 1000, value: 1000 });
 });
