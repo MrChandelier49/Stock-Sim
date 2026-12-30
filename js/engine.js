@@ -17,20 +17,23 @@ export function random(seed) {
   };
 }
 
-// Price in month m. Before the first listed month: null. After the last one: the latest price.
+// Stocks count time in months, written "2026-12". Coins count it in hours, written as a number.
+export const at = v => typeof v === 'number' ? v : monthNum(v);
+
+// Price in month (or hour) m. Before the first listed month: null. After the last one: the latest price.
 export function priceAt(stock, m) {
-  const i = m - monthNum(stock.from);
+  const i = m - at(stock.from);
   return i < 0 ? null : stock.px[Math.min(i, stock.px.length - 1)];
 }
 
-export const lastMonth = stocks => Math.max(...stocks.map(s => monthNum(s.from) + s.px.length - 1));
+export const lastMonth = stocks => Math.max(...stocks.map(s => at(s.from) + s.px.length - 1));
 
-// Growth multiple expected after k months.
-export function expected(stock, k, source) {
+// Growth multiple expected after k steps, with `per` steps in a year. Without a target it grows by `longRun` a year.
+export function expected(stock, k, source, per = 12, longRun = LONG_RUN) {
   if (source === 'analysts' && stock.target) {
-    return stock.target.avg ** (Math.min(k, 12) / 12) * LONG_RUN ** (Math.max(k - 12, 0) / 12);
+    return stock.target.avg ** (Math.min(k, per) / per) * longRun ** (Math.max(k - per, 0) / per);
   }
-  return LONG_RUN ** (k / 12);
+  return longRun ** (k / per);
 }
 
 const quantile = (sorted, q) => {
@@ -39,10 +42,10 @@ const quantile = (sorted, q) => {
 };
 
 // How far a stock usually moves when the market moves 1%, from overlapping three-month moves over five years.
-export function sensitivity(stock, market) {
+export function sensitivity(stock, market, gap = 3, look = 60) {
   if (!market || stock === market) return 1;
-  const now = Math.min(lastMonth([stock]), lastMonth([market])), from = Math.max(monthNum(stock.from), monthNum(market.from), now - 60) + 3, a = [], b = [];
-  for (let m = from; m <= now; m++) { a.push(Math.log(priceAt(stock, m) / priceAt(stock, m - 3))); b.push(Math.log(priceAt(market, m) / priceAt(market, m - 3))); }
+  const now = Math.min(lastMonth([stock]), lastMonth([market])), from = Math.max(at(stock.from), at(market.from), now - look) + gap, a = [], b = [];
+  for (let m = from; m <= now; m++) { a.push(Math.log(priceAt(stock, m) / priceAt(stock, m - gap))); b.push(Math.log(priceAt(market, m) / priceAt(market, m - gap))); }
   if (a.length < 24) return 1;
   const mean = x => x.reduce((p, q) => p + q, 0) / x.length, ma = mean(a), mb = mean(b);
   let up = 0, down = 0; a.forEach((v, i) => { up += (v - ma) * (b[i] - mb); down += (b[i] - mb) ** 2; });
@@ -54,26 +57,27 @@ export const damage = (e, j) => j < 0 ? 0 : e.hit - (e.hit - e.left) * Math.min(
 
 /* holdings: [{id, stock, amount}], start: month number, years: how far ahead, source: 'analysts' | 'longrun',
    events: possible world events (see world.js), market: the stock that stands for the whole market.
+   For coins: per = steps a year, look = steps of history to shuffle, longRun, and fee = share of each trade the exchange keeps.
    Past: real prices. Future: each run shuffles real past months (the same month for every stock, so they
    still move together), then shifts them so that the middle follows the forecast. */
-export function simulate({ holdings, start, years, source, seed, events = [], market }) {
+export function simulate({ holdings, start, years, ahead = years * 12, source, seed, events = [], market, per = 12, look = 120, longRun = LONG_RUN, fee = 0 }) {
   const invested = holdings.reduce((t, h) => t + h.amount, 0);
   const now = lastMonth(holdings.map(h => h.stock));
   start = Math.min(start, now);
-  const pastLen = now - start + 1, ahead = years * 12;
+  const pastLen = now - start + 1, kept = (1 - fee) ** 2; // kept: what is left after buying and selling once
 
   const past = holdings.map(({ stock, amount }) => {
     // A stock not listed yet waits as cash until its first month.
-    const buy = priceAt(stock, Math.max(start, monthNum(stock.from)));
+    const buy = priceAt(stock, Math.max(start, at(stock.from)));
     return Array.from({ length: pastLen }, (_, i) => {
       const p = priceAt(stock, start + i);
-      return p === null ? amount : amount * p / buy;
+      return p === null ? amount : amount * kept * p / buy;
     });
   });
 
   // Monthly moves with each stock's own average taken out. Only months that every stock has.
-  const first = Math.max(...holdings.map(h => monthNum(h.stock.from)));
-  const from = Math.max(first, now - 120);
+  const first = Math.max(...holdings.map(h => at(h.stock.from)));
+  const from = Math.max(first, now - look);
   const moves = holdings.map(({ stock }) => {
     const r = [];
     for (let m = from + 1; m <= now; m++) r.push(Math.log(priceAt(stock, m) / priceAt(stock, m - 1)));
@@ -81,13 +85,13 @@ export function simulate({ holdings, start, years, source, seed, events = [], ma
     return r.length ? r.map(x => x - mean) : [0];
   });
 
-  const drift = holdings.map(h => Array.from({ length: ahead + 1 }, (_, k) => expected(h.stock, k, source)));
+  const drift = holdings.map(h => Array.from({ length: ahead + 1 }, (_, k) => expected(h.stock, k, source, per, longRun)));
   const nowValue = past.map(p => p[pastLen - 1]);
-  const usual = holdings.map(h => sensitivity(h.stock, market));
+  const usual = holdings.map(h => sensitivity(h.stock, market, ...(per === 12 ? [] : [24, look])));
   const force = events.map(e => holdings.map((h, s) => e.times?.[h.id] ?? usual[s]));
   // Which events strike in one future, and how many months from now.
   const strikes = rnd => events.map(e => {
-    const a = Math.max(1, monthNum(e.from) - now), b = monthNum(e.to) - now, luck = rnd(), when = rnd();
+    const a = Math.max(1, at(e.from) - now), b = at(e.to) - now, luck = rnd(), when = rnd();
     return b >= a && luck < e.chance ? a + Math.floor(when * (b - a + 1)) : null;
   });
   const sample = (rnd, hits) => {
@@ -136,4 +140,16 @@ export function bestSplit(growth, total, cap = 1) {
   let left = total;
   growth.map((g, i) => [g, i]).filter(([g]) => g > 1).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { amounts[i] = Math.min(left, total * cap); left -= amounts[i]; });
   return { amounts, cash: left, value: left + amounts.reduce((t, a, i) => t + a * growth[i], 0) };
+}
+
+/* Looking back at one coin: the hour to buy and the later hour to sell that would have earned the most, after fees.
+   Null when no trade made money. */
+export function bestTrade(values, fee = 0) {
+  let low = 0, best = null;
+  values.forEach((v, i) => {
+    const gain = v / values[low] * (1 - fee) ** 2 - 1;
+    if (gain > (best?.gain ?? 1e-9)) best = { buy: low, sell: i, gain };
+    if (v < values[low]) low = i;
+  });
+  return best;
 }

@@ -16,3 +16,17 @@ export const events = [
     basis: 'The odds follow a betting market on an invasion by the end of 2027 (10%) and forecasters on a blockade by mid-2027 (9%). Nobody knows the size, so it copies the worst case in LPL\'s list since 1941: a 20% fall that took ten months to recover.',
     links: [['Expert survey', 'https://www.cfr.org/reports/conflicts-to-watch-in-2027'], ['Betting odds', 'https://polymarket.com/event/will-china-invade-taiwan-by-december-31-2027'], ['Forecasters', 'https://swiftcentre.org/publicforecasts/china-taiwan-and-tsmc-risks-to-2027'], ['LPL\'s list', 'https://www.lpl.com/research/blog/iran-escalation-how-markets-have-reacted-to-geopolitical-events.html']] },
 ];
+
+// The same events as they hit coins. Times are hours since 1970, because the bar runs hour by hour.
+const hour = d => Date.parse(d + 'T00:00Z') / 36e5, base = Object.fromEntries(events.map(e => [e.id, e]));
+export const coinEvents = [
+  { ...base.iran, from: hour('2026-12-30'), to: hour('2027-12-31'), hit: .04, left: 0, heal: 48,
+    basis: 'The odds are BCA Research\'s, from June. The size is bitcoin\'s 4% fall when the US struck Iran in February 2026. It had more than recovered two days later.',
+    links: [['Oil and attacks', base.iran.links[0][1]], ['Odds', base.iran.links[1][1]], ['Bitcoin in February', 'https://fortune.com/2026/03/02/a-brief-collapse-in-bitcoin-price-echoes-earlier-geopolitical-conflicts/']] },
+  { ...base.tariffs, from: hour('2027-02-01'), to: hour('2027-04-30'), hit: .12, left: 0, heal: 168, times: { ETH: .83, XRP: .75, SOL: .58 },
+    basis: 'The size is April 2025, when bitcoin fell 12% in the days after new tariffs, Ethereum 10%, XRP 9% and Solana 7%. The one-week recovery and the 50% odds are this app\'s guesses.',
+    links: [['Proposed rates', base.tariffs.links[0][1]], ['April 2025 falls', 'https://fortune.com/crypto/2025/04/07/bitcoin-plunges-trump-tariff-announcement-stock-market-downturn/']] },
+  { ...base.taiwan, from: hour('2026-12-30'), to: hour('2027-12-31'), hit: .3, left: 0, heal: 7200,
+    basis: 'The odds follow a betting market on an invasion by the end of 2027 (10%). Nobody knows the size. The 30% fall is this app\'s guess: one and a half times the stock market fall used in the dining room.',
+    links: base.taiwan.links.slice(0, 3) },
+];
