@@ -78,3 +78,4 @@ body.open footer{display:none}
 body.desk header{visibility:hidden}
 header::before{content:"";position:absolute;z-index:-1;inset:-60px -90px -40px -80px;background:radial-gradient(closest-side,#0d0704e6,#0d0704b0 55%,#0d070400)}
 .event{border-top:1px solid var(--rule)}.event summary{padding:7px 0}.event small{display:block}.event p{margin:0 0 10px 20px}#panel .event{margin-top:8px}#panel .event+.event{margin-top:0}
+tr.win td{font-weight:600}

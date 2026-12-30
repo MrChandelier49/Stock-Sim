@@ -128,3 +128,12 @@ export function simulate({ holdings, start, years, source, seed, events = [], ma
     dropChance: end.filter(v => v < all[0][0]).length / end.length,
   };
 }
+
+/* Looking back: the split of the same money that would have earned the most. growth: end value per dollar for each
+   stock. cap: largest share allowed in one stock. Stocks that lost money get nothing; money left over stays as cash. */
+export function bestSplit(growth, total, cap = 1) {
+  const amounts = growth.map(() => 0);
+  let left = total;
+  growth.map((g, i) => [g, i]).filter(([g]) => g > 1).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { amounts[i] = Math.min(left, total * cap); left -= amounts[i]; });
+  return { amounts, cash: left, value: left + amounts.reduce((t, a, i) => t + a * growth[i], 0) };
+}

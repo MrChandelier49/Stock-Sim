@@ -12,6 +12,7 @@ Put pretend money into real stocks and watch it grow or shrink in an upscale Fil
 - **Past:** real month-end prices, adjusted for splits and dividends.
 - **Future:** 800 simulated futures. Each shuffles real past monthly moves, shifted so the middle follows a published forecast: Wall Street price targets for the first year, or Vanguard's long-run range.
 - **World events:** three possible shocks for 2027 (Iran conflict, new US tariffs, Taiwan), each with odds, a size and sources in `js/world.js`. They strike some of the futures at random and can be switched off. It's a snapshot from December 29, 2026.
+- **Best split:** when a simulation ends, it shows how the same money should have been split to earn the most, with or without a 40% limit per stock.
 - **Graphs:** profit and loss over time, profit by stock, each stock's targets, and a table of every month.
 
 No real money, no trading account, and not advice on what to buy.
