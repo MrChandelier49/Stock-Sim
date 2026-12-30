@@ -1,4 +1,5 @@
 // The 3D restaurant: one chef station for each holding, sending tickets to the head chef at the pass.
+// The same room, relit and restocked, is also the coin bar (bar: true).
 import * as T from '../vendor/three.min.js';
 
 export const GAIN = '#0fae9a', LOSS = '#e8573f', FLAT = '#e0a243';
@@ -13,6 +14,15 @@ const DISHES = ['sinigang pot', 'adobo clay pots', 'inihaw grill', 'pancit wok',
 const FOR = { SPY: 0, 'S&P 500': 0, AAPL: 1, NVDA: 2, AMZN: 3, TSLA: 4, DIS: 5, KO: 6, NKE: 7, MSFT: 8, JPM: 9 };
 const dishIndex = (id, look) => FOR[id] ?? look % DISHES.length;
 export const dishName = (id, look = 0) => DISHES[dishIndex(id, look)];
+
+// ---- What each bar station pours: [name, glass, drink, garnish] ----
+const DRINKS = [
+  ['barako coffee old fashioned', 'rocks', '#8a3f12', '#e59b2b'], ['ube martini', 'martini', '#8a5cc7', '#f1e4ff'], ['calamansi spritz', 'tall', '#f4c13d', '#79a834'], ['butterfly pea gin', 'tall', '#4a63e0', '#d9e4ff'], ['mango daiquiri', 'martini', '#f5a02a', '#ffd45e'],
+  ['buko cooler', 'coconut', '#f3efdf', '#e4572e'], ['lambanog sour', 'rocks', '#f0d58a', '#b8321f'], ['pomelo gin', 'tall', '#f08a7a', '#ffd0c4'], ['dalandan negroni', 'rocks', '#d8471f', '#f29a35'], ['pandan highball', 'tall', '#7cc46a', '#2f6b45'],
+];
+const POURS = { BTC: 0, ETH: 1, SOL: 2, XRP: 3, DOGE: 4, ADA: 5, LINK: 6, LTC: 7, AVAX: 8, SUI: 9 };
+const drinkIndex = (id, look) => POURS[id] ?? look % DRINKS.length;
+export const drinkName = (id, look = 0) => DRINKS[drinkIndex(id, look)][0];
 
 // ---- Painted textures ----
 function paint(w, h, draw) {
@@ -61,16 +71,16 @@ const capiz = () => paint(512, 512, (g, w) => {
   }
   g.strokeStyle = '#2b1709'; g.lineWidth = 7; for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * 64, 0); g.lineTo(i * 64, w); g.moveTo(0, i * 64); g.lineTo(w, i * 64); g.stroke(); }
 });
-const plaster = () => paint(512, 256, (g, w, h) => {
-  const k = g.createLinearGradient(0, 0, 0, h); k.addColorStop(0, '#0d2426'); k.addColorStop(.55, '#17494a'); k.addColorStop(1, '#0e2a2b'); g.fillStyle = k; g.fillRect(0, 0, w, h);
+const plaster = (top = '#0d2426', mid = '#17494a', low = '#0e2a2b') => paint(512, 256, (g, w, h) => {
+  const k = g.createLinearGradient(0, 0, 0, h); k.addColorStop(0, top); k.addColorStop(.55, mid); k.addColorStop(1, low); g.fillStyle = k; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 160; i++) { g.fillStyle = pick(['rgba(60,130,125,.07)', 'rgba(4,16,18,.1)']); g.beginPath(); g.ellipse(rand() * w, rand() * h, between(10, 60), between(6, 26), rand() * 3, 0, 7); g.fill(); }
 });
 const curtain = () => paint(256, 64, (g, w, h) => { for (let x = 0; x < w; x++) { const v = .5 + .5 * Math.sin(x / w * TAU * 6 + Math.sin(x * .07)); g.fillStyle = `rgb(${50 + v * 128},${8 + v * 20},${10 + v * 16})`; g.fillRect(x, 0, 1, h); } });
 const leather = () => paint(256, 64, (g, w, h) => { for (let x = 0; x < w; x++) { const v = Math.sin((x % 32) / 32 * Math.PI) ** .6; g.fillStyle = `rgb(${70 + v * 95},${22 + v * 36},${10 + v * 18})`; g.fillRect(x, 0, 1, h); } });
 // Rows of hanging cloth strips, like fiesta banderitas in woven pineapple fibre
-const cloth = () => paint(1024, 128, (g, w, h) => {
+const cloth = (sets = [['#4a2208', '#c9741f', '#ffb84e'], ['#3e1c08', '#a9561a', '#e8953a'], ['#532a0b', '#d68a2b', '#ffcb69'], ['#3a1507', '#93421a', '#d47331']]) => paint(1024, 128, (g, w, h) => {
   for (let x = -10; x < w; x += 19) {
-    const l = between(82, 122), k = g.createLinearGradient(0, 0, 0, h), c = pick([['#4a2208', '#c9741f', '#ffb84e'], ['#3e1c08', '#a9561a', '#e8953a'], ['#532a0b', '#d68a2b', '#ffcb69'], ['#3a1507', '#93421a', '#d47331']]);
+    const l = between(82, 122), k = g.createLinearGradient(0, 0, 0, h), c = pick(sets);
     k.addColorStop(0, c[0]); k.addColorStop(.6, c[1]); k.addColorStop(1, c[2]); g.fillStyle = k;
     g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 24, 0); g.lineTo(x + 24, l - 7); g.quadraticCurveTo(x + 12, l + 7, x, l - 3); g.fill();
     g.strokeStyle = 'rgba(30,10,2,.45)'; g.lineWidth = 1.5; g.stroke();
@@ -99,9 +109,9 @@ const sarimanok = () => paint(768, 640, (g, w, h) => {
   for (let i = 0; i < 9; i++) for (const y of [24, h - 24]) { g.fillStyle = C[i % 6]; g.beginPath(); g.moveTo(40 + i * 86, y - 13); g.lineTo(62 + i * 86, y); g.lineTo(40 + i * 86, y + 13); g.lineTo(18 + i * 86, y); g.fill(); }
 });
 const glowDot = () => paint(64, 64, g => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.35, 'rgba(255,255,255,.4)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
-const flameTex = () => paint(128, 256, (g, w, h) => {
+const flameTex = blue => paint(128, 256, (g, w, h) => {
   const tongue = (cx, bw, top, c) => { const k = g.createLinearGradient(0, h, 0, top); c.forEach((x, i) => k.addColorStop(i / (c.length - 1), x)); g.fillStyle = k; g.beginPath(); g.moveTo(cx - bw, h - 26); g.bezierCurveTo(cx - bw * 1.5, h * .62, cx - bw * .1, h * .5, cx + bw * .15, top); g.bezierCurveTo(cx + bw * .3, h * .45, cx + bw * 1.6, h * .62, cx + bw, h - 26); g.quadraticCurveTo(cx, h + 4, cx - bw, h - 26); g.fill(); };
-  tongue(64, 44, 8, ['rgba(190,40,8,.9)', 'rgba(226,78,14,.75)', 'rgba(240,96,20,0)']); tongue(56, 28, 74, ['#ff9a2c', '#ffb545', 'rgba(255,190,80,0)']); tongue(68, 17, 128, ['#ffd98a', '#ffc65a', 'rgba(255,190,80,0)']);
+  tongue(64, 44, 8, blue ? ['rgba(30,50,220,.9)', 'rgba(70,80,240,.75)', 'rgba(110,90,255,0)'] : ['rgba(190,40,8,.9)', 'rgba(226,78,14,.75)', 'rgba(240,96,20,0)']); tongue(56, 28, 74, blue ? ['#4f8dff', '#7aa6ff', 'rgba(150,140,255,0)'] : ['#ff9a2c', '#ffb545', 'rgba(255,190,80,0)']); tongue(68, 17, 128, blue ? ['#d9ecff', '#a9ccff', 'rgba(150,170,255,0)'] : ['#ffd98a', '#ffc65a', 'rgba(255,190,80,0)']);
 });
 // Banig: a woven palm-leaf mat
 const banig = () => paint(1024, 1024, (g, w) => {
@@ -113,16 +123,17 @@ const banig = () => paint(1024, 1024, (g, w) => {
 });
 const starShape = (r, k = .46) => { const s = new T.Shape(); for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, q = i % 2 ? r * k : r; s[i ? 'lineTo' : 'moveTo'](Math.sin(a) * q, Math.cos(a) * q); } s.closePath(); return s; };
 
-export function makeKitchen(canvas, { calm, onPick }) {
+export function makeKitchen(canvas, { calm, onPick, bar = false }) {
+  const swing = bar ? 10 : 1; // a day's move is small, so the bar shows it ten times stronger
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   const small = Math.min(innerWidth, innerHeight) < 600;
   renderer.setPixelRatio(Math.min(devicePixelRatio, small ? 1.75 : 2));
-  const scene = new T.Scene(); scene.background = new T.Color('#120b07'); scene.fog = new T.Fog('#1c100a', 48, 125);
+  const scene = new T.Scene(); scene.background = new T.Color(bar ? '#0c0814' : '#120b07'); scene.fog = new T.Fog(bar ? '#140c22' : '#1c100a', 48, 125);
   const camera = new T.PerspectiveCamera(42, 1, .3, 220);
 
-  scene.add(new T.HemisphereLight('#ffdcae', '#3b2216', 1.25));
+  scene.add(new T.HemisphereLight(bar ? '#d9c4ff' : '#ffdcae', bar ? '#2a1638' : '#3b2216', bar ? 1.05 : 1.25));
   const key = new T.DirectionalLight('#ffe2bd', 1.15); key.position.set(-14, 22, 26); scene.add(key);
-  for (const [x, y, z, c, p, d] of [[0, 9, -9, '#ff9a48', 260, 34], [-22, 8, 16, '#ffab5c', 170, 34], [22, 8, 16, '#ffab5c', 170, 34], [0, 8, 5, '#ffd2a0', 90, 24]]) { const l = new T.PointLight(c, p, d, 1.6); l.position.set(x, y, z); scene.add(l); }
+  for (const [x, y, z, c, p, d] of bar ? [[0, 9, -9, '#ffa45c', 200, 34], [-22, 8, 16, '#b04cff', 230, 36], [22, 8, 16, '#ff4c9a', 200, 36], [0, 8, 5, '#ffd2a0', 90, 24]] : [[0, 9, -9, '#ff9a48', 260, 34], [-22, 8, 16, '#ffab5c', 170, 34], [22, 8, 16, '#ffab5c', 170, 34], [0, 8, 5, '#ffd2a0', 90, 24]]) { const l = new T.PointLight(c, p, d, 1.6); l.position.set(x, y, z); scene.add(l); }
 
   // ---- Shared materials ----
   const mat = (color, roughness = .7, metalness = 0) => new T.MeshStandardMaterial({ color, roughness, metalness });
@@ -130,6 +141,8 @@ export function makeKitchen(canvas, { calm, onPick }) {
     black: mat('#1a1512', .45), wood: mat('#3a2013', .55), brass: mat('#c08a3e', .35, .55), steel: mat('#aeb1b0', .3, .5), copper: mat('#c26a34', .35, .5), clay: mat('#a34f2a', .85), clayDark: mat('#5b2b1a', .85),
     top: new T.MeshStandardMaterial({ map: marble(), roughness: .35 }), cane: new T.MeshBasicMaterial({ map: tile(solihiya(), 4, 1.3) }), plate: mat('#fbf3e4', .35), leafy: mat('#3d7a35', .8), red: mat('#a5301d', .5), orange: mat('#dd8a2e', .5), glow: new T.MeshBasicMaterial({ color: '#ffd08a' }),
   };
+  if (bar) M.cane.color.set('#d6a2ff');
+  const pile = bar ? mat('#f0b93a', .28, .45) : M.plate; // stacks: gold coins at the bar, plates in the dining room
   const mesh = (geo, m, x, y, z, parent) => { const o = new T.Mesh(geo, m); o.position.set(x, y, z); parent.add(o); return o; };
   const box = (w, h, d, m, x, y, z, p) => mesh(new T.BoxGeometry(w, h, d), m, x, y, z, p);
   const rod = (r, h, m, x, y, z, p, r2 = r, n = 16) => mesh(new T.CylinderGeometry(r, r2, h, n), m, x, y, z, p);
@@ -145,7 +158,7 @@ export function makeKitchen(canvas, { calm, onPick }) {
     const mat3 = mesh(new T.CircleGeometry(17.8, 72), new T.MeshStandardMaterial({ map: tile(banig(), 1.6, 1.6), roughness: .85 }), 0, .915, -10, scene); mat3.rotation.x = -Math.PI / 2;
     mesh(new T.TorusGeometry(18, .1, 6, 90), M.brass, 0, .9, -10, scene).rotation.x = Math.PI / 2;
     const wall = (w, h, m, x, y, z, ry) => { const o = mesh(new T.PlaneGeometry(w, h), m, x, y, z, scene); o.rotation.y = ry; return o; };
-    const teal = plaster(), basic = map => new T.MeshBasicMaterial({ map });
+    const teal = bar ? plaster('#140a2a', '#3a1c5e', '#1c0e34') : plaster(), basic = map => new T.MeshBasicMaterial({ map });
     const depth = FRONT - BACK, mid = (FRONT + BACK) / 2;
     wall(W * 2, TALL, basic(teal), 0, TALL / 2, BACK, 0); wall(W * 2, TALL, basic(teal), 0, TALL / 2, FRONT, Math.PI);
     wall(depth, TALL, basic(teal), -W, TALL / 2, mid, Math.PI / 2); wall(depth, TALL, basic(teal), W, TALL / 2, mid, -Math.PI / 2);
@@ -161,11 +174,16 @@ export function makeKitchen(canvas, { calm, onPick }) {
     for (const x of [-16, 0, 16]) wall(4, 16, drape, x, 8, FRONT - .3, Math.PI);
     const art = basic(sarimanok());
     for (const [x, z, ry] of [[-W + .5, -12, Math.PI / 2], [W - .5, 4, -Math.PI / 2]]) { wall(8.4, 7, art, x, 8.4, z, ry); }
+    // At the bar: glowing shelves of bottles
+    if (bar) for (const y of [4.4, 6.6, 8.8]) for (const s of [-1, 1]) {
+      box(8.4, .14, 1, M.black, s * 8, y, BACK + .8, scene); box(8.4, .05, .06, new T.MeshBasicMaterial({ color: '#c06bff' }), s * 8, y - .06, BACK + 1.32, scene);
+      for (let i = 0; i < 15; i++) { const c = pick(['#4a63e0', '#f0a030', '#7cc46a', '#d8471f', '#b04cff', '#f3d79a', '#1f8f74']), b = new T.MeshStandardMaterial({ color: c, roughness: .1, emissive: c, emissiveIntensity: .55 }), k = between(.9, 1.25), x = s * 8 - 3.9 + i * .557; rod(.17, k, b, x, y + .07 + k / 2, BACK + .8, scene, .17, 10); rod(.06, .4, b, x, y + .25 + k, BACK + .8, scene, .1, 8); }
+    }
     // Shelves of burnay jars on the brass wall
-    for (const y of [5.2, 8]) for (const s of [-1, 1]) { box(8, .16, 1, M.black, s * 8, y, BACK + .8, scene); for (let i = 0; i < 7; i++) { const r = between(.3, .5); rod(r * .6, r * 2.1, pick([M.clay, M.clayDark, M.top, M.copper]), s * 8 - 3.2 + i * 1.07, y + .1 + r * 1.05, BACK + .8, scene, r, 12); } }
+    if (!bar) for (const y of [5.2, 8]) for (const s of [-1, 1]) { box(8, .16, 1, M.black, s * 8, y, BACK + .8, scene); for (let i = 0; i < 7; i++) { const r = between(.3, .5); rod(r * .6, r * 2.1, pick([M.clay, M.clayDark, M.top, M.copper]), s * 8 - 3.2 + i * 1.07, y + .1 + r * 1.05, BACK + .8, scene, r, 12); } }
 
     // Cloth ceiling
-    const strip = new T.PlaneGeometry(W * 2 + 6, 3.4), rows = Math.round(depth / 1.7), tex = tile(cloth(), 3, 1); tex.wrapT = T.ClampToEdgeWrapping;
+    const strip = new T.PlaneGeometry(W * 2 + 6, 3.4), rows = Math.round(depth / 1.7), tex = tile(bar ? cloth([['#160a2c', '#4b2a8a', '#8a5cd8'], ['#1a0b2e', '#6a2a7a', '#c25aa8'], ['#120a2a', '#33358f', '#6a78e0'], ['#1c0a26', '#5a2466', '#9a4c9a']]) : cloth(), 3, 1); tex.wrapT = T.ClampToEdgeWrapping;
     const cl = new T.InstancedMesh(strip, new T.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: .5, side: T.DoubleSide }), rows), o = new T.Object3D();
     for (let i = 0; i < rows; i++) { o.position.set((i % 5) * 1.13 - 2.2, 16.1 + Math.sin(i * .55) * .55, BACK + 1 + i * 1.7); o.updateMatrix(); cl.setMatrixAt(i, o.matrix); }
     cl.frustumCulled = false; scene.add(cl);
@@ -271,8 +289,35 @@ export function makeKitchen(canvas, { calm, onPick }) {
     g => { mesh(new T.SphereGeometry(1, 26, 14, 0, TAU, 0, Math.PI / 2), M.clay, .1, 0, .1, g); const m = mesh(new T.CircleGeometry(.42, 22, 0, Math.PI), new T.MeshBasicMaterial({ color: '#ff8a2a' }), .1, .05, 1.02, g); m.rotation.x = -.35; for (const x of [-1.05, 1.25]) { rod(.36, .03, M.leafy, x, .03, -.35, g, .36, 8); rod(.3, .13, mat('#eab54d', .5), x, .1, -.35, g, .3, 22); box(.16, .04, .16, M.plate, x, .19, -.35, g); } },
   ];
 
+  // ---- Drinks ----
+  function pour(g, [, glass, color, garnish]) {
+    const drink = new T.MeshStandardMaterial({ color, roughness: .12, emissive: color, emissiveIntensity: .45 }), clear = new T.MeshStandardMaterial({ color: '#dfe8ff', roughness: .05, transparent: true, opacity: .3, side: T.DoubleSide, depthWrite: false }), trimmed = mat(garnish, .5);
+    [[-.55, .25], [.15, -.2], [.85, .25]].forEach(([x, z], i) => {
+      const o = new T.Group(); o.position.set(x, 0, z); o.scale.setScalar(1.25); g.add(o);
+      if (glass === 'martini') { rod(.24, .03, clear, 0, .02, 0, o); rod(.025, .45, clear, 0, .24, 0, o); mesh(new T.CylinderGeometry(.38, .03, .42, 24, 1, true), clear, 0, .66, 0, o); rod(.31, .3, drink, 0, .62, 0, o, .03, 24); ball(.07, trimmed, .12, .8, 0, o); }
+      if (glass === 'rocks') { mesh(new T.CylinderGeometry(.27, .24, .5, 22, 1, true), clear, 0, .26, 0, o); rod(.24, .3, drink, 0, .17, 0, o, .22, 22); box(.19, .19, .19, clear, .02, .33, .02, o).rotation.set(.4, .5, .2); const p = mesh(new T.TorusGeometry(.1, .03, 6, 16, 4), trimmed, .2, .5, 0, o); p.rotation.y = i; }
+      if (glass === 'tall') { mesh(new T.CylinderGeometry(.21, .18, .95, 20, 1, true), clear, 0, .48, 0, o); rod(.18, .78, drink, 0, .4, 0, o, .16, 20); const s = rod(.13, .03, trimmed, .2, .95, 0, o, .13, 18); s.rotation.z = Math.PI / 2; const w = rod(.018, 1, M.plate, -.05, .75, 0, o, .018, 6); w.rotation.z = .18; }
+      if (glass === 'coconut') { const c = mesh(new T.SphereGeometry(.36, 20, 12, 0, TAU, .9, 2.2), mat('#7a9c3c', .7), 0, .34, 0, o); c.scale.y = .95; rod(.27, .04, drink, 0, .53, 0, o, .27, 20); const w = rod(.02, .8, trimmed, .06, .75, 0, o, .02, 6); w.rotation.z = -.3; ball(.08, trimmed, -.16, .6, .1, o); }
+    });
+    rod(.2, .6, M.steel, 1.35, .3, -.1, g, .16, 18); rod(.1, .22, M.steel, 1.35, .7, -.1, g, .18, 18); // shaker
+  }
+
+  // ---- The door between the rooms ----
+  const door = new T.Group(); door.position.set(19, 0, BACK + .5); scene.add(door);
+  {
+    const glow = bar ? '#ffb45c' : '#b45cff', sign = paint(1024, 256, (g, w, h) => {
+      g.fillStyle = '#0d0710'; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '112px "Yeseva One", Georgia, serif'; g.shadowColor = glow; g.shadowBlur = 38;
+      for (let i = 0; i < 3; i++) { g.fillStyle = bar ? '#ffe0ae' : '#efd6ff'; g.fillText(bar ? 'Dining room' : 'Coin bar', w / 2, h / 2); } g.strokeStyle = glow; g.lineWidth = 8; g.strokeRect(16, 16, w - 32, h - 32);
+    });
+    const inside = paint(256, 512, (g, w, h) => { const k = g.createLinearGradient(0, 0, 0, h); k.addColorStop(0, bar ? '#5e3312' : '#2a1250'); k.addColorStop(.6, bar ? '#d88a3a' : '#7a35c8'); k.addColorStop(1, bar ? '#3a1d0a' : '#1c0c36'); g.fillStyle = k; g.fillRect(0, 0, w, h); });
+    mesh(new T.PlaneGeometry(6.6, 9.4), new T.MeshBasicMaterial({ map: inside, fog: false }), 0, 4.7, .1, door);
+    for (const x of [-3.5, 3.5]) box(.5, 9.8, .5, M.brass, x, 4.9, .2, door); box(7.5, .5, .5, M.brass, 0, 9.7, .2, door);
+    mesh(new T.PlaneGeometry(8.4, 2.1), new T.MeshBasicMaterial({ map: sign, fog: false }), 0, 11.4, .4, door); sprite(dot, glow, .4, 15, 15, 0, 6, .6, door);
+    door.traverse(m => { m.userData.tower = 'door'; });
+  }
+
   // ---- Stations ----
-  const flame = flameTex(), smoke = dot, roots = new T.Group(); scene.add(roots);
+  const flame = flameTex(bar), smoke = dot, roots = new T.Group(); scene.add(roots);
   const towers = new Map(), plateGeo = new T.CylinderGeometry(.46, .34, .085, 22);
   const FLOOR = .9, R = 15.2, MID = -5; // the stations curve around the head chef, who stands at MID + a little
 
@@ -281,11 +326,11 @@ export function makeKitchen(canvas, { calm, onPick }) {
     const strip = new T.MeshBasicMaterial({ color: FLAT });
     box(5, 1.7, 1.7, M.black, 0, .85, -.6, g); box(5.2, .2, 2, M.top, 0, 1.8, -.6, g); const pn = mesh(new T.PlaneGeometry(4.7, 1.2), M.cane, 0, .85, -1.47, g); pn.rotation.y = Math.PI;
     box(5.24, .1, .1, strip, 0, 1.66, -1.6, g); box(5.24, .1, .1, strip, 0, .12, -1.5, g);
-    const food = new T.Group(); food.position.set(-.15, 1.9, -.6); food.scale.setScalar(.92); g.add(food); FOOD[dishIndex(id, look)](food);
+    const food = new T.Group(); food.position.set(-.15, 1.9, -.6); food.scale.setScalar(.92); g.add(food); bar ? pour(food, DRINKS[drinkIndex(id, look)]) : FOOD[dishIndex(id, look)](food);
     box(1.15, .22, 1.05, M.black, -1.95, 2, -.6, g); mesh(new T.TorusGeometry(.32, .05, 6, 20), M.steel, -1.95, 2.13, -.6, g).rotation.x = Math.PI / 2;
     const fire = [0, 1, 2].map(i => sprite(flame, '#fff', i === 1 ? .85 : .42, 1, 2, -1.95 + (i - 1) * .22, 2.1, -.6 + (i === 1 ? -.06 : .05), g)); fire.forEach(f => f.center.set(.5, .08));
-    const heat = sprite(dot, '#ff7a2a', .5, 4, 4, -1.95, 2.8, -.6, g);
-    const plates = new T.InstancedMesh(plateGeo, M.plate, 40), o = new T.Object3D(); for (let i = 0; i < 40; i++) { o.position.set(1.95 + between(-.03, .03), 1.95 + i * .092, -.6 + between(-.03, .03)); o.updateMatrix(); plates.setMatrixAt(i, o.matrix); } plates.count = 0; plates.frustumCulled = false; g.add(plates);
+    const heat = sprite(dot, bar ? '#5a6bff' : '#ff7a2a', .5, 4, 4, -1.95, 2.8, -.6, g);
+    const plates = new T.InstancedMesh(plateGeo, pile, 40), o = new T.Object3D(); for (let i = 0; i < 40; i++) { o.position.set(1.95 + between(-.03, .03), 1.95 + i * .092, -.6 + between(-.03, .03)); o.updateMatrix(); plates.setMatrixAt(i, o.matrix); } plates.count = 0; plates.frustumCulled = false; g.add(plates);
     const puffs = [0, 1, 2, 3].map(i => { const s = new T.Sprite(new T.SpriteMaterial({ map: smoke, color: '#8d857d', transparent: true, opacity: 0, depthWrite: false })); s.userData.k = i / 4; g.add(s); return s; });
     const cone = mesh(new T.ConeGeometry(.75, .95, 24, 1, true), Object.assign(M.copper.clone(), { side: T.DoubleSide }), 0, 8.2, -.6, g); rod(.03, 8, M.black, 0, 12.6, -.6, g); ball(.2, M.glow, 0, 7.85, -.6, g); sprite(dot, '#ffb760', .45, 3, 3, 0, 7.8, -.6, g); cone.name = 'lamp';
     const k = look, who = person({ coat: ['#f4ecdf', '#23201e', '#efe3cf', '#3b2a22'][k % 4], apron: ['#8f3018', '#b5712a', '#1f5a48', '#5b3b86'][k % 4], skin: SKIN[k % 4], hat: ['band', 'cap', 'band', 'none'][k % 4], bun: k % 4 === 3 || k % 5 === 2, hair: k % 7 === 6 ? '#8f8a86' : '#17100d' });
@@ -299,12 +344,12 @@ export function makeKitchen(canvas, { calm, onPick }) {
     const g = new T.Group(); g.position.set(0, FLOOR, MID + 1); scene.add(g); const strip = new T.MeshBasicMaterial({ color: FLAT });
     box(8.6, 1.7, 1.8, M.black, 0, .85, -.6, g); box(9, .22, 2.2, M.top, 0, 1.81, -.6, g); const front = mesh(new T.PlaneGeometry(8.2, 1.2), M.cane, 0, .85, .32, g), rear = mesh(new T.PlaneGeometry(8.2, 1.2), M.cane, 0, .85, -1.52, g); rear.rotation.y = Math.PI; front.name = 'panel';
     for (const z of [.44, -1.66]) box(9.04, .1, .1, strip, 0, 1.66, z, g);
-    const stacks = [-3.7, -2.6, 2.6, 3.7].map(x => { const m = new T.InstancedMesh(plateGeo, M.plate, 30), o = new T.Object3D(); for (let i = 0; i < 30; i++) { o.position.set(x + between(-.03, .03), 1.97 + i * .092, -.6 + between(-.03, .03)); o.updateMatrix(); m.setMatrixAt(i, o.matrix); } m.count = 0; m.frustumCulled = false; g.add(m); return m; });
+    const stacks = [-3.7, -2.6, 2.6, 3.7].map(x => { const m = new T.InstancedMesh(plateGeo, pile, 30), o = new T.Object3D(); for (let i = 0; i < 30; i++) { o.position.set(x + between(-.03, .03), 1.97 + i * .092, -.6 + between(-.03, .03)); o.updateMatrix(); m.setMatrixAt(i, o.matrix); } m.count = 0; m.frustumCulled = false; g.add(m); return m; });
     // Dishes waiting to go out
     for (const [x, c] of [[-1.3, '#a8481a'], [0, '#e6b155'], [1.3, '#7d55b3']]) { rod(.58, .07, M.plate, x, 1.97, -.9, g, .46, 26); rod(.4, .03, M.leafy, x, 2.02, -.9, g, .4, 7); const d = ball(.27, mat(c, .4), x, 2.08, -.9, g); d.scale.y = .7; }
     const rail = new T.Group(); g.add(rail); box(8.6, .1, .1, M.brass, 0, 5.5, -1.1, rail); for (const x of [-4.25, 4.25]) box(.1, 3.7, .1, M.brass, x, 3.7, -1.1, rail);
     const cones = new T.Group(); g.add(cones); for (const x of [-3, -1, 1, 3]) { mesh(new T.ConeGeometry(.6, .8, 22, 1, true), Object.assign(M.copper.clone(), { side: T.DoubleSide }), x, 7.4, -.6, cones); rod(.03, 9, M.black, x, 12.3, -.6, cones); ball(.16, M.glow, x, 7.1, -.6, cones); sprite(dot, '#ffb760', .42, 2.6, 2.6, x, 7, -.6, cones); }
-    const who = person({ coat: '#fffaf0', apron: '#1f1a17', skin: SKIN[0], hat: 'toque' }); who.g.position.set(0, 0, 1.25); who.g.scale.setScalar(1.1); g.add(who.g);
+    const who = person(bar ? { coat: '#f4ecdf', apron: '#4a2070', skin: SKIN[2], hat: 'none', bun: true } : { coat: '#fffaf0', apron: '#1f1a17', skin: SKIN[0], hat: 'toque' }); who.g.position.set(0, 0, 1.25); who.g.scale.setScalar(1.1); g.add(who.g);
     g.traverse(m => { m.userData.tower = 'all'; });
     return { id: 'all', g, strip, stacks, rail, who, angle: 0, look: 0, x: 0, z: MID + 1, pct: 0, top: 6.9 };
   })();
@@ -331,7 +376,7 @@ export function makeKitchen(canvas, { calm, onPick }) {
   const cam = { ...home(), at: HOME_AT.clone() }, goal = { ...home(), at: HOME_AT.clone() };
   if (!calm) { cam.dist += 18; cam.yaw = -.35; }
   let focus = null, pad = [0, 0]; const shift = [0, 0];
-  function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (!focus) Object.assign(goal, { dist: home().dist, pitch: home().pitch }); }
+  function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (!focus) Object.assign(goal, { dist: home().dist, pitch: home().pitch }); }
   const ro = new ResizeObserver(resize); ro.observe(canvas); resize();
 
   const down = new Map(); let moved = 0, pinch = 0, turned = 0;
@@ -345,7 +390,7 @@ export function makeKitchen(canvas, { calm, onPick }) {
   const up = e => {
     const was = down.delete(e.pointerId); pinch = 0; if (!was || moved > 8 || e.type !== 'pointerup') return;
     const b = canvas.getBoundingClientRect(), ray = new T.Raycaster(); ray.setFromCamera(new T.Vector2((e.clientX - b.left) / b.width * 2 - 1, 1 - (e.clientY - b.top) / b.height * 2), camera); ray.camera = camera;
-    const hit = ray.intersectObjects([roots, pass.g], true).find(h => !h.object.isSprite); if (hit) onPick(hit.object.userData.tower);
+    const hit = ray.intersectObjects([roots, pass.g, door], true).find(h => !h.object.isSprite); if (hit) onPick(hit.object.userData.tower);
   };
   canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
   canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY > 0 ? 1.08 : .93); }, { passive: false });
@@ -390,9 +435,9 @@ export function makeKitchen(canvas, { calm, onPick }) {
     // state: {id: {plates, pct}}
     update(state) {
       for (const [id, d] of Object.entries(state)) {
-        const s = towers.get(id); if (!s) continue; const c = tone(d.pct); s.pct = d.pct; s.strip.color.set(c);
+        const s = towers.get(id); if (!s) continue; const c = tone(d.pct * swing); s.pct = d.pct * swing; s.strip.color.set(c);
         if (s === pass) { let left = Math.round(d.plates); for (const m of s.stacks) { m.count = Math.min(30, Math.ceil(left / 4)); } star.ring.material.color.set(c); star.halo.material.color.set(c); }
-        else { s.want = clamp(1 + d.pct * 1.2, .22, 2.7); s.plates.count = clamp(Math.round(d.plates), 1, 40); }
+        else { s.want = clamp(1 + s.pct * 1.2, .22, 2.7); s.plates.count = clamp(Math.round(d.plates), 1, 40); }
       }
       for (const f of [...fly, ...hung.map(h => ({ s: h.s, t: h }))]) f.t.band.material.color.set(tone(f.s.pct));
       if (focus && towers.has(focus)) trim.color.set(tone(towers.get(focus).pct));

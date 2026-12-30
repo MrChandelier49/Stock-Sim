@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { simulate, monthNum, expected, priceAt, sensitivity, damage, bestSplit } from '../js/engine.js';
+import { simulate, monthNum, expected, priceAt, sensitivity, damage, bestSplit, bestTrade } from '../js/engine.js';
 import { readPrices, readTarget, explain } from '../js/market.js';
-import { events } from '../js/world.js';
+import { readCandles, makeCoin, coinPicks, info } from '../js/coins.js';
+import { events, coinEvents } from '../js/world.js';
 import { starter } from '../js/starter.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not near ${b}`);
@@ -91,4 +92,38 @@ test('best split picks the winners, respects the limit, and keeps cash when ever
   const c = bestSplit([1.1, 2, .5], 1000, .4);
   assert.deepEqual(c.amounts, [400, 400, 0]); near(c.cash, 200); near(c.value, 200 + 440 + 800);
   assert.deepEqual(bestSplit([.9, .5], 1000), { amounts: [0, 0], cash: 1000, value: 1000 });
+});
+const H = 498000, hourly = (from, n, f) => ({ from, px: Array.from({ length: n }, (_, i) => f(i)) });
+const coin = hourly(H, 900, i => 100 + 5 * Math.sin(i / 7)), other = hourly(H, 900, i => 50 + 2 * Math.cos(i / 5));
+const barRun = o => simulate({ holdings: [{ id: 'BTC', stock: coin, amount: 600 }, { id: 'X', stock: other, amount: 400 }], start: H + 899 - 168, ahead: 72, per: 8760, look: 720, longRun: 1, source: 'analysts', seed: 1, ...o });
+test('coins run hour by hour, and fees come off both trades', () => {
+  const r = barRun(), f = barRun({ fee: .006 });
+  assert.equal(r.pastLen, 169); assert.equal(r.total.length, 169 + 72); near(r.total[0], 1000);
+  near(r.values[0][168], 600 * coin.px[899] / coin.px[731]);
+  near(f.total[100] / r.total[100], .994 ** 2);
+});
+test('coins without a target stay level, and yearly targets shrink to the hours ahead', () => {
+  near(expected(coin, 72, 'analysts', 8760, 1), 1);
+  near(expected({ target: { avg: 2 } }, 8760, 'analysts', 8760, 1), 2);
+  near(expected({ target: { avg: 2 } }, 72, 'analysts', 8760, 1), 2 ** (72 / 8760));
+});
+test('a forced shock strikes inside the forecast, and yearly odds barely touch three days', () => {
+  const now = H + 899, r = barRun({ market: coin, events: [{ ...shock, from: now + 2, to: now + 24 }] });
+  assert.equal(r.struck.length, 1); assert.ok(r.struck[0].m >= 2 && r.struck[0].m <= 24);
+  let n = 0; for (let seed = 1; seed <= 300; seed++) n += barRun({ seed, market: coin, events: [{ ...shock, from: now, to: now + 8760 }] }).struck.length;
+  assert.ok(n < 15, `${n} of 300`);
+});
+test('best trade buys before it sells and counts fees', () => {
+  assert.deepEqual(bestTrade([10, 8, 12, 6, 7]), { buy: 1, sell: 2, gain: .5 });
+  assert.equal(bestTrade([5, 4, 3]), null); assert.equal(bestTrade([100, 101], .006), null);
+});
+test('Coinbase rows become hourly closes with gaps filled', () => {
+  const rows = []; for (let i = 59; i >= 0; i--) if (i !== 10) rows.push([(H + i) * 3600, 1, 9, 2, 100 + i, 5]);
+  const p = readCandles(rows); assert.equal(p.from, H); assert.equal(p.px.length, 60); assert.equal(p.px[10], 109); assert.equal(p.px[59], 159);
+  assert.throws(() => readCandles(rows.slice(0, 5)), /two days/);
+});
+test('coin targets become multiples of the latest price', () => {
+  const c = makeCoin('ETH', { from: H, px: [1000, 2000] }); near(c.target.avg, 2516 / 2000); assert.equal(makeCoin('DOGE', { from: H, px: [1, 2] }).target, undefined);
+  for (const id of Object.keys(coinPicks)) assert.ok(info[id]);
+  for (const e of coinEvents) assert.ok(e.from < e.to && e.hit > e.left && e.links.every(l => l[1].startsWith('https://')));
 });

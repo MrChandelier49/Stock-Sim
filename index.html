@@ -10,6 +10,7 @@
 </head>
 <body>
 <canvas id="room" aria-label="3D restaurant kitchen where each chef station is one of your investments"></canvas>
+<canvas id="bar" hidden aria-label="3D cocktail bar where each bar station is one of your coins"></canvas>
 <div id="labels"></div>
 <header>
   <h1>Stock Sim <small>pretend money</small></h1>
@@ -24,7 +25,7 @@
     <div id="track"><input id="scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Move through time"><div id="ticks" aria-hidden="true"></div></div>
   </div>
   <nav aria-label="Panels">
-    <button data-p="invest">Invest</button><button data-p="results">Results</button><button data-p="forecast">Forecasts</button><button data-p="best">Best split</button><button data-p="home">Reset view</button>
+    <button data-p="invest">Invest</button><button data-p="results">Results</button><button data-p="forecast">Forecasts</button><button data-p="best">Best split</button><button data-p="home">Reset view</button><button id="door">Coin bar</button>
   </nav>
 </footer>
 <script type="module" src="js/app.js"></script>
