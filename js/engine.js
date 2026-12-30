@@ -38,10 +38,25 @@ const quantile = (sorted, q) => {
   return sorted[i] + (sorted[Math.min(i + 1, sorted.length - 1)] - sorted[i]) * (p - i);
 };
 
-/* holdings: [{id, stock, amount}], start: month number, years: how far ahead, source: 'analysts' | 'longrun'.
+// How far a stock usually moves when the market moves 1%, from overlapping three-month moves over five years.
+export function sensitivity(stock, market) {
+  if (!market || stock === market) return 1;
+  const now = Math.min(lastMonth([stock]), lastMonth([market])), from = Math.max(monthNum(stock.from), monthNum(market.from), now - 60) + 3, a = [], b = [];
+  for (let m = from; m <= now; m++) { a.push(Math.log(priceAt(stock, m) / priceAt(stock, m - 3))); b.push(Math.log(priceAt(market, m) / priceAt(market, m - 3))); }
+  if (a.length < 24) return 1;
+  const mean = x => x.reduce((p, q) => p + q, 0) / x.length, ma = mean(a), mb = mean(b);
+  let up = 0, down = 0; a.forEach((v, i) => { up += (v - ma) * (b[i] - mb); down += (b[i] - mb) ** 2; });
+  return down ? Math.max(.2, Math.min(2.5, up / down)) : 1;
+}
+
+// Share of the market's value an event is taking away, j months after it began.
+export const damage = (e, j) => j < 0 ? 0 : e.hit - (e.hit - e.left) * Math.min(j / e.heal, 1);
+
+/* holdings: [{id, stock, amount}], start: month number, years: how far ahead, source: 'analysts' | 'longrun',
+   events: possible world events (see world.js), market: the stock that stands for the whole market.
    Past: real prices. Future: each run shuffles real past months (the same month for every stock, so they
    still move together), then shifts them so that the middle follows the forecast. */
-export function simulate({ holdings, start, years, source, seed }) {
+export function simulate({ holdings, start, years, source, seed, events = [], market }) {
   const invested = holdings.reduce((t, h) => t + h.amount, 0);
   const now = lastMonth(holdings.map(h => h.stock));
   start = Math.min(start, now);
@@ -68,13 +83,21 @@ export function simulate({ holdings, start, years, source, seed }) {
 
   const drift = holdings.map(h => Array.from({ length: ahead + 1 }, (_, k) => expected(h.stock, k, source)));
   const nowValue = past.map(p => p[pastLen - 1]);
-  const sample = rnd => {
+  const usual = holdings.map(h => sensitivity(h.stock, market));
+  const force = events.map(e => holdings.map((h, s) => e.times?.[h.id] ?? usual[s]));
+  // Which events strike in one future, and how many months from now.
+  const strikes = rnd => events.map(e => {
+    const a = Math.max(1, monthNum(e.from) - now), b = monthNum(e.to) - now, luck = rnd(), when = rnd();
+    return b >= a && luck < e.chance ? a + Math.floor(when * (b - a + 1)) : null;
+  });
+  const sample = (rnd, hits) => {
     const run = holdings.map((_, s) => [nowValue[s]]), noise = holdings.map(() => 0);
     for (let k = 1; k <= ahead; k++) {
       const pick = Math.floor(rnd() * moves[0].length);
       holdings.forEach((_, s) => {
         noise[s] += moves[s][pick];
-        run[s][k] = nowValue[s] * drift[s][k] * Math.exp(noise[s]);
+        const world = hits.reduce((f, m, e) => m === null ? f : f * (1 - Math.min(.9, damage(events[e], k - m) * force[e][s])), 1);
+        run[s][k] = nowValue[s] * drift[s][k] * Math.exp(noise[s]) * world;
       });
     }
     return run;
@@ -82,9 +105,9 @@ export function simulate({ holdings, start, years, source, seed }) {
 
   const all = Array.from({ length: ahead + 1 }, () => []);
   const own = holdings.map(() => []);
-  const rnd = random(2027);
+  const rnd = random(2027), news = random(1941); // separate, so that events don't change the everyday ups and downs
   for (let i = 0; i < RUNS; i++) {
-    const run = sample(rnd);
+    const run = sample(rnd, strikes(news));
     for (let k = 0; k <= ahead; k++) all[k].push(run.reduce((t, r) => t + r[k], 0));
     run.forEach((r, s) => own[s].push(r[ahead]));
   }
@@ -92,11 +115,12 @@ export function simulate({ holdings, start, years, source, seed }) {
   own.forEach(a => a.sort((x, y) => x - y));
   const band = q => all.map(a => quantile(a, q));
 
-  const path = sample(random(seed));
+  const struck = strikes(random(seed + 77)), path = sample(random(seed), struck);
   const values = past.map((p, s) => p.concat(path[s].slice(1)));
   const end = all[ahead];
   return {
     start, now, pastLen, ahead, invested, values,
+    struck: struck.map((m, e) => ({ event: events[e], i: pastLen - 1 + m, m })).filter(x => x.m !== null && x.m <= ahead).sort((a, b) => a.m - b.m),
     total: values[0].map((_, i) => values.reduce((t, v) => t + v[i], 0)),
     low: band(.1), mid: band(.5), high: band(.9),
     ownRange: own.map(a => [quantile(a, .1), quantile(a, .5), quantile(a, .9)]),

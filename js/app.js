@@ -2,6 +2,7 @@ import { simulate, monthNum, monthKey, lastMonth, LONG_RUN } from './engine.js';
 import { drawChart, money, signed, percent, monthName } from './chart.js';
 import { loadStock } from './market.js';
 import { starter, picks, live } from './starter.js';
+import { events, checked } from './world.js';
 import { makeKitchen, dishName, tone, GAIN, LOSS } from './kitchen.js';
 
 const $ = id => document.getElementById(id), panel = $('panel');
@@ -22,7 +23,9 @@ const MAX = 8;
 const stocks = { ...starter, ...store.get('stocks', {}) };
 let state = store.get('state', null);
 if (!state || !Object.keys(state.picks || {}).length || Object.keys(state.picks).some(s => !stocks[s])) state = { picks: { ...picks }, start: '2024-01', years: 1, source: 'analysts' };
-let sim, ids, seed = 1, t = 0, playing = false, stopAt = null, view = null, charts = [], looks = {};
+state.world ??= true;
+const market = starter.SPY ?? starter['S&P 500'];
+let sim, quiet, ids, seed = 1, t = 0, playing = false, stopAt = null, view = null, charts = [], looks = {};
 
 let room;
 try { room = makeKitchen($('room'), { calm, onPick: id => open(id === 'all' ? 'all' : 'stock:' + id) }); }
@@ -34,7 +37,8 @@ catch { // No 3D on this device: the graphs still work
 function run(keepTime) {
   const was = sim && t >= sim.pastLen - 1 ? 'now' : t;
   ids = Object.keys(state.picks);
-  sim = simulate({ holdings: ids.map(id => ({ stock: stocks[id], amount: state.picks[id] })), start: monthNum(state.start), years: state.years, source: state.source, seed });
+  const plan = { holdings: ids.map(id => ({ id, stock: stocks[id], amount: state.picks[id] })), start: monthNum(state.start), years: state.years, source: state.source, seed };
+  quiet = simulate(plan); sim = state.world ? simulate({ ...plan, events, market }) : quiet;
   if (keepTime) t = was === 'now' ? sim.pastLen - 1 : Math.min(was, sim.total.length - 1);
   store.set('state', state);
   const n = sim.total.length - 1, cut = (sim.pastLen - 1) / n * 100;
@@ -52,6 +56,8 @@ function build() {
     $('labels').replaceChildren(...['all', ...ids].map(id => h('button', { id: 'lab-' + id, onclick: () => open(id === 'all' ? 'all' : 'stock:' + id) }, h('b'), h('span'))));
   }
 }
+// The world event that struck in the last three months of the shown future, if any.
+const latest = () => sim.struck.findLast(x => t >= x.i - .5 && t < x.i + 2.5)?.event.short;
 const at = (a, x) => { const i = Math.min(Math.floor(x), a.length - 1), n = a[i + 1] ?? a[i]; return a[i] + (n - a[i]) * (x - i); };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -59,7 +65,7 @@ function show() {
   const total = at(sim.total, t), gain = total - sim.invested, pct = gain / sim.invested, k = t - sim.pastLen + 1, m = sim.start + Math.round(t);
   $('total').textContent = money(total);
   $('change').textContent = `${signed(gain)} (${percent(pct)})`; $('change').className = gain < -.5 ? 'down' : gain > .5 ? 'up' : '';
-  $('when').textContent = k > .001 ? `${monthName(m)}, one possible future` : k > -.01 ? `Today, if you had put in ${money(sim.invested)}${sim.pastLen > 1 ? ` in ${monthName(sim.start)}` : ''}` : monthName(m);
+  $('when').textContent = k > .001 ? `${monthName(m)}, ${latest() ?? 'one possible future'}` : k > -.01 ? `Today, if you had put in ${money(sim.invested)}${sim.pastLen > 1 ? ` in ${monthName(sim.start)}` : ''}` : monthName(m);
   const unit = plateWorth(), out = { all: { plates: total / unit, pct } };
   const text = (id, name, v, p) => { const b = $('lab-' + id); b.children[0].textContent = name; b.children[1].innerHTML = `<span class="v">${money(v)} </span><span class="${p < -.0005 ? 'down' : p > .0005 ? 'up' : ''}">${percent(p)}</span>`; };
   text('all', 'Head chef', total, pct);
@@ -76,7 +82,7 @@ const head = (title, sub) => h('div', { className: 'head' }, h('div', {}, h('h2'
 const seg = (opts, value, pickOne) => h('div', { className: 'seg' }, opts.map(([v, text]) => h('button', { ariaPressed: String(v === value), onclick: () => pickOne(v) }, text)));
 const nums = list => h('div', { className: 'nums' }, list.map(([label, v, cls]) => h('div', {}, label, h('b', { className: cls || '' }, v))));
 const changed = () => { run(true); build(); show(); };
-const key = future => h('div', { className: 'key' }, ...[['#0fae9a', 'Profit'], ['#e8573f', 'Loss'], ['#fbf1e0', 'Value', 'l'], ...(future ? [['#9887ef', 'Middle forecast', 'l'], ['#5b4a94', 'Likely range']] : [])].map(([c, text, l]) => h('span', {}, h('i', { className: l || '', style: 'background:' + c }), text)));
+const key = future => h('div', { className: 'key' }, ...[['#0fae9a', 'Profit'], ['#e8573f', 'Loss'], ['#fbf1e0', 'Value', 'l'], ...(future ? [['#9887ef', 'Middle forecast', 'l'], ['#5b4a94', 'Likely range']] : []), ...(sim.struck.length ? [['#e9a63f', 'World event']] : [])].map(([c, text, l]) => h('span', {}, h('i', { className: l || '', style: 'background:' + c }), text)));
 
 function table(values, base, band) {
   const rows = values.map((v, i) => h('tr', {}, h('td', {}, monthName(sim.start + i)), h('td', {}, money(v)), h('td', {}, signed(v - base)), band && h('td', {}, i >= sim.pastLen ? `${money(sim.low[i - sim.pastLen + 1])} to ${money(sim.high[i - sim.pastLen + 1])}` : '')));
@@ -111,22 +117,35 @@ const views = {
       h('p', { className: 'note' }, state.source === 'analysts' ? ['The first year aims at the average price target published for each stock. After that, everything grows 6% a year, the middle of ', link('https://corporate.vanguard.com/content/corporatesite/us/en/corp/vemo/vemo-return-forecasts.html', 'Vanguard\'s 5% to 7% range'), ' for US shares.'] : ['Everything grows 6% a year, the middle of ', link('https://corporate.vanguard.com/content/corporatesite/us/en/corp/vemo/vemo-return-forecasts.html', 'Vanguard\'s 5% to 7% range'), ' for US shares over ten years (October 2026). Analyst targets are ignored.']),
       nums([['Unlucky', money(lo)], ['Middle', money(mid)], ['Lucky', money(hi)]]),
       h('p', {}, `${Math.round(sim.dropChance * 100)} in 100 simulated futures end below today's value.`),
+      ...world(),
       h('div', { className: 'row' }, h('button', { className: 'go', onclick: () => { seed = 1 + Math.floor(Math.random() * 1e9); run(true); t = sim.pastLen - 1; stopAt = null; render(); play(true); } }, 'Try another future'), h('small', {}, 'Plays a new random path')),
+      state.world && h('p', { className: 'note' }, sim.struck.length ? `In the future on screen now: ${sim.struck.map(x => `${x.event.short} (${monthName(sim.start + x.i)})`).join(', ')}.` : 'In the future on screen now, none of these events happen.'),
       h('h3', {}, 'Price targets for the next 12 months'), ...ids.map(target),
-      h('details', {}, h('summary', {}, 'How this works, and how far to trust it'), h('p', { className: 'note' }, 'The app makes 800 futures. Each one shuffles real monthly ups and downs from these same stocks, then shifts them so that the middle future follows the forecast above. "Unlucky" and "lucky" are the 10th and 90th of every 100. Real results can land outside that range.'),
+      h('details', {}, h('summary', {}, 'How this works, and how far to trust it'), h('p', { className: 'note' }, 'The app makes 800 futures. Each one shuffles real monthly ups and downs from these same stocks, then shifts them so that the middle future follows the forecast above. World events, when counted, then pull some futures lower. "Unlucky" and "lucky" are the 10th and 90th of every 100. Real results can land outside that range.'),
         h('p', { className: 'note', style: 'margin-top:10px' }, 'Analysts tend to be too hopeful. ', link('https://business.columbia.edu/sites/default/files-efs/imce-uploads/ADP/Spring%202025/Joshua%20Livnat%20Feb%202025.pdf', 'One 2025 study'), ' found that targets sat 21% above the current price on average, and real gains fell short of what they implied. ', link('https://eprints.lancs.ac.uk/71029/1/Analyst_TP_accuracy_Feb2012.pdf', 'An older study'), ' found that 55% of US targets were touched at any point in the year.'),
         h('p', { className: 'note', style: 'margin-top:10px' }, 'Leaves out taxes, fees and future dividends. This is a game for learning, not advice on what to buy.'))];
   },
 };
 function totals() {
   const now = sim.total[sim.pastLen - 1], gain = now - sim.invested, chart = h('div'), f = sim.ahead;
-  charts = [drawChart(chart, { values: sim.total, pastLen: sim.pastLen, start: sim.start, base: sim.invested, low: sim.low, mid: sim.mid, high: sim.high })];
+  charts = [drawChart(chart, { values: sim.total, pastLen: sim.pastLen, start: sim.start, base: sim.invested, events: sim.struck, low: sim.low, mid: sim.mid, high: sim.high })];
   const res = ids.map((id, s) => ({ id, v: sim.values[s][sim.pastLen - 1] - state.picks[id] })).sort((a, b) => b.v - a.v);
   const lo = Math.min(0, ...res.map(r => r.v)), hi = Math.max(0, ...res.map(r => r.v)), span = hi - lo || 1, z = -lo / span * 100;
   return [nums([['Worth today', money(now)], ['Profit or loss', signed(gain), gain < -.5 ? 'down' : gain > .5 ? 'up' : ''], [`Middle, ${monthName(sim.now + f)}`, money(sim.mid[f])]]),
     chart, key(true),
     sim.pastLen > 1 && h('div', {}, h('h3', {}, 'Who made it, who lost it'), h('div', { className: 'bars' }, res.map(r => h('button', { onclick: () => open('stock:' + r.id) }, h('b', {}, r.id), h('span', { className: 'bar', style: `--z:${z}%` }, h('i', { style: `background:${r.v < 0 ? LOSS : GAIN};width:${Math.max(.8, Math.abs(r.v) / span * 100)}%;left:${r.v < 0 ? z - Math.abs(r.v) / span * 100 : z}%;border-radius:${r.v < 0 ? '4px 0 0 4px' : '0 4px 4px 0'}` })), h('span', {}, signed(r.v)))))),
     table(sim.total, sim.invested, true)];
+}
+function world() {
+  const f = sim.ahead, cost = quiet.mid[f] - sim.mid[f], low = quiet.low[f] - sim.low[f];
+  return [h('h3', {}, 'World events'), seg([[true, 'Count them'], [false, 'Leave them out']], state.world, v => { state.world = v; changed(); render(); }),
+    state.world ? h('p', {}, `They lower the middle future by ${money(cost)} and the unlucky one by ${money(low)}.`) : h('p', { className: 'note' }, 'The futures now ignore the events below.'),
+    ...events.map(e => h('details', { className: 'event' }, h('summary', {}, h('span', {}, e.name, h('small', {}, `${Math.round(e.chance * 100)} in 100 chance${e.guess ? ' (a guess)' : ''}, market falls ${Math.round(e.hit * 100)}%`))),
+      h('p', { className: 'note' }, e.why), h('p', { className: 'note' }, e.basis), h('p', { className: 'note' }, 'Sources: ', e.links.flatMap(([text, href], i) => [i ? ', ' : '', link(href, text)])))),
+    h('details', {}, h('summary', {}, 'What this counts and what it misses'),
+      h('p', { className: 'note' }, `Checked ${day(checked)}. This list doesn't update itself. Each future rolls dice for each event, so some futures have none and some have several.`),
+      h('p', { className: 'note' }, 'A stock falls more or less than the market depending on how it moved with the market over five years, or how it moved in April 2025 for the tariff event. Oil and defense companies can rise in a conflict, and the app doesn\'t know that.'),
+      h('p', { className: 'note' }, 'Analysts may have already lowered their targets for some of this, so the drop may be partly counted twice. The new limits on selling AI chips to China, which start January 1, are left out because ', link('https://247wallst.com/investing/2026/12/29/nvidia-already-took-a-4-5-billion-hit-from-china-restrictions-anyone-investing-in-the-stock-needs-to-watch-jan-1/', 'Nvidia\'s own sales forecast already assumes no data center chip sales there'), '.'))];
 }
 function target(id) {
   const s = stocks[id], g = s.target;
@@ -143,7 +162,7 @@ const day = d => d.length < 10 ? monthName(monthNum(d)) : `${+d.slice(8)} ${mont
 function stockPanel(id) {
   const s = ids.indexOf(id), st = stocks[id], v = sim.values[s], c = state.picks[id], now = v[sim.pastLen - 1], g = st.target, chart = h('div'), i = sim.pastLen + 11;
   const marks = g ? [[g.high, 'High'], [g.avg, 'Average'], [g.low, 'Low']].filter(m => m[0]).map(([m, text]) => ({ i, v: now * m, text })) : [];
-  charts = [drawChart(chart, { values: v, pastLen: sim.pastLen, start: sim.start, base: c, marks })];
+  charts = [drawChart(chart, { values: v, pastLen: sim.pastLen, start: sim.start, base: c, marks, events: sim.struck })];
   return [head(st.name, `${id}, ${dishName(id, looks[id])}. ${money(c)} put in ${sim.pastLen > 1 ? monthName(sim.start) : 'today'}`),
     nums([['Worth today', money(now)], ['Profit or loss', signed(now - c), now < c ? 'down' : 'up'], ['Change', percent(now / c - 1)]]), chart, key(false),
     marks.length ? h('p', { className: 'note' }, 'Purple dots show where the lowest, average and highest analyst targets would leave your money in a year. The line after "Today" is one possible future.') : null,
@@ -195,7 +214,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && view) open(null); }
 let drawn = '';
 function drawScreens() {
   if (!view || !(view === 'all' || view.startsWith('stock:'))) return;
-  const stamp = view + t.toFixed(1) + seed + state.source; if (stamp === drawn) return; drawn = stamp;
+  const stamp = view + t.toFixed(1) + seed + state.source + state.world; if (stamp === drawn) return; drawn = stamp;
   const id = view === 'all' ? null : view.slice(6), s = ids.indexOf(id), v = id ? sim.values[s] : sim.total, base = id ? state.picks[id] : sim.invested, cur = at(v, t), p = cur / base - 1, col = tone(p);
   room.screens((n, g, W, H) => {
     const text = (str, x, y, size, c = '#fbf1e0', w = 600, a = 'left') => { g.font = `${w} ${size}px Figtree, sans-serif`; g.fillStyle = c; g.textAlign = a; g.fillText(str, x, y); };
