@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { simulate, monthNum, expected, priceAt } from '../js/engine.js';
+import { readPrices, readTarget, explain } from '../js/market.js';
+import { starter } from '../js/starter.js';
+
+const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not near ${b}`);
+const wavy = Array.from({ length: 72 }, (_, i) => 100 * 1.01 ** i * (i % 2 ? 1.04 : .97));
+const A = { from: '2021-01', px: wavy, target: { avg: 1.2 } };
+const B = { from: '2021-01', px: wavy.map((v, i) => 5000 / v + i) };
+const run = o => simulate({ holdings: [{ stock: A, amount: 600 }, { stock: B, amount: 400 }], start: monthNum('2024-01'), years: 1, source: 'analysts', seed: 1, ...o });
+
+test('past values follow real prices', () => {
+  const r = run();
+  near(r.total[0], 1000);
+  near(r.values[0][r.pastLen - 1], 600 * A.px[71] / A.px[36]);
+  assert.equal(r.total.length, 36 + 12);
+});
+test('middle of the futures lands on the analyst target', () => {
+  const r = run({ holdings: [{ stock: A, amount: 1000 }], start: monthNum('2026-12') });
+  near(r.mid[12] / 1000, 1.2, .04);
+  assert.ok(r.low[12] < r.mid[12] && r.mid[12] < r.high[12]);
+});
+test('forecast source changes the growth, and falls back without a target', () => {
+  near(expected(A, 12, 'analysts'), 1.2);
+  near(expected(A, 24, 'analysts'), 1.2 * 1.06);
+  near(expected(A, 12, 'longrun'), 1.06);
+  near(expected(B, 12, 'analysts'), 1.06);
+});
+test('a new seed changes the one shown future but not the range', () => {
+  const a = run(), b = run({ seed: 2 });
+  assert.notEqual(a.total.at(-1), b.total.at(-1));
+  assert.deepEqual(a.mid, b.mid);
+  assert.deepEqual(a.total.slice(0, 36), b.total.slice(0, 36));
+});
+test('a stock listed after the start waits as cash', () => {
+  const late = { from: '2025-01', px: wavy.slice(0, 24) };
+  assert.equal(priceAt(late, monthNum('2024-06')), null);
+  const r = run({ holdings: [{ stock: A, amount: 500 }, { stock: late, amount: 500 }] });
+  assert.equal(r.values[1][3], 500);
+  assert.equal(r.values[1][12], 500);
+});
+test('starting today leaves only the future', () => {
+  const r = run({ start: monthNum('2030-01') });
+  assert.equal(r.pastLen, 1);
+  assert.equal(r.total[0], 1000);
+});
+test('weekly prices become month-end prices', () => {
+  const s = {};
+  for (let m = 1; m <= 12; m++) for (const d of ['05', '26']) s[`2025-${String(m).padStart(2, 0)}-${d}`] = { '4. close': '10', '5. adjusted close': String(m + (d === '26' ? .5 : 0)) };
+  s['2026-01-02'] = { '4. close': '14', '5. adjusted close': '13' };
+  const p = readPrices({ 'Weekly Adjusted Time Series': s });
+  assert.equal(p.from, '2025-01'); assert.equal(p.px.length, 13);
+  assert.equal(p.px[0], 1.5); assert.equal(p.px[12], 13); assert.equal(p.price, 14);
+});
+test('targets and refusals from the price service', () => {
+  near(readTarget({ AnalystTargetPrice: '276.35', AnalystRatingBuy: '10', AnalystRatingHold: '11' }, 200, 'x').avg, 1.38175);
+  assert.equal(readTarget({ AnalystTargetPrice: 'None' }, 200), null);
+  assert.match(explain({ Information: 'rate limit is 25 requests per day' }), /tomorrow/);
+  assert.match(explain({ 'Error Message': 'Invalid API call. Please retry or visit the documentation' }), /ticker/);
+});
+test('starter prices are complete', () => {
+  for (const s of Object.values(starter)) assert.ok(s.px.length > 60 && s.px.every(v => v > 0));
+});

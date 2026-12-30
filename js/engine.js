@@ -1,0 +1,106 @@
+// The sums behind the simulator. No page code here, so it can be tested on its own.
+
+export const LONG_RUN = 1.06; // Vanguard's 10-year range for US shares is 5% to 7% a year; this is the middle.
+const RUNS = 800;
+
+export const monthNum = k => +k.slice(0, 4) * 12 + +k.slice(5, 7) - 1;
+export const monthKey = n => `${Math.floor(n / 12)}-${String(n % 12 + 1).padStart(2, '0')}`;
+
+// Small seeded random generator, so the same seed always gives the same future.
+export function random(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// Price in month m. Before the first listed month: null. After the last one: the latest price.
+export function priceAt(stock, m) {
+  const i = m - monthNum(stock.from);
+  return i < 0 ? null : stock.px[Math.min(i, stock.px.length - 1)];
+}
+
+export const lastMonth = stocks => Math.max(...stocks.map(s => monthNum(s.from) + s.px.length - 1));
+
+// Growth multiple expected after k months.
+export function expected(stock, k, source) {
+  if (source === 'analysts' && stock.target) {
+    return stock.target.avg ** (Math.min(k, 12) / 12) * LONG_RUN ** (Math.max(k - 12, 0) / 12);
+  }
+  return LONG_RUN ** (k / 12);
+}
+
+const quantile = (sorted, q) => {
+  const p = (sorted.length - 1) * q, i = Math.floor(p);
+  return sorted[i] + (sorted[Math.min(i + 1, sorted.length - 1)] - sorted[i]) * (p - i);
+};
+
+/* holdings: [{id, stock, amount}], start: month number, years: how far ahead, source: 'analysts' | 'longrun'.
+   Past: real prices. Future: each run shuffles real past months (the same month for every stock, so they
+   still move together), then shifts them so that the middle follows the forecast. */
+export function simulate({ holdings, start, years, source, seed }) {
+  const invested = holdings.reduce((t, h) => t + h.amount, 0);
+  const now = lastMonth(holdings.map(h => h.stock));
+  start = Math.min(start, now);
+  const pastLen = now - start + 1, ahead = years * 12;
+
+  const past = holdings.map(({ stock, amount }) => {
+    // A stock not listed yet waits as cash until its first month.
+    const buy = priceAt(stock, Math.max(start, monthNum(stock.from)));
+    return Array.from({ length: pastLen }, (_, i) => {
+      const p = priceAt(stock, start + i);
+      return p === null ? amount : amount * p / buy;
+    });
+  });
+
+  // Monthly moves with each stock's own average taken out. Only months that every stock has.
+  const first = Math.max(...holdings.map(h => monthNum(h.stock.from)));
+  const from = Math.max(first, now - 120);
+  const moves = holdings.map(({ stock }) => {
+    const r = [];
+    for (let m = from + 1; m <= now; m++) r.push(Math.log(priceAt(stock, m) / priceAt(stock, m - 1)));
+    const mean = r.reduce((a, b) => a + b, 0) / (r.length || 1);
+    return r.length ? r.map(x => x - mean) : [0];
+  });
+
+  const drift = holdings.map(h => Array.from({ length: ahead + 1 }, (_, k) => expected(h.stock, k, source)));
+  const nowValue = past.map(p => p[pastLen - 1]);
+  const sample = rnd => {
+    const run = holdings.map((_, s) => [nowValue[s]]), noise = holdings.map(() => 0);
+    for (let k = 1; k <= ahead; k++) {
+      const pick = Math.floor(rnd() * moves[0].length);
+      holdings.forEach((_, s) => {
+        noise[s] += moves[s][pick];
+        run[s][k] = nowValue[s] * drift[s][k] * Math.exp(noise[s]);
+      });
+    }
+    return run;
+  };
+
+  const all = Array.from({ length: ahead + 1 }, () => []);
+  const own = holdings.map(() => []);
+  const rnd = random(2027);
+  for (let i = 0; i < RUNS; i++) {
+    const run = sample(rnd);
+    for (let k = 0; k <= ahead; k++) all[k].push(run.reduce((t, r) => t + r[k], 0));
+    run.forEach((r, s) => own[s].push(r[ahead]));
+  }
+  all.forEach(a => a.sort((x, y) => x - y));
+  own.forEach(a => a.sort((x, y) => x - y));
+  const band = q => all.map(a => quantile(a, q));
+
+  const path = sample(random(seed));
+  const values = past.map((p, s) => p.concat(path[s].slice(1)));
+  const end = all[ahead];
+  return {
+    start, now, pastLen, ahead, invested, values,
+    total: values[0].map((_, i) => values.reduce((t, v) => t + v[i], 0)),
+    low: band(.1), mid: band(.5), high: band(.9),
+    ownRange: own.map(a => [quantile(a, .1), quantile(a, .5), quantile(a, .9)]),
+    lossChance: end.filter(v => v < invested).length / end.length,
+    dropChance: end.filter(v => v < all[0][0]).length / end.length,
+  };
+}
